@@ -8,16 +8,16 @@ A Swift package for on-device sitting, standing and walking detection from AirPo
 
 ## 接入
 
-Swift 6.2，iOS 15.4+ 或 macOS 14.2+。需要能提供耳机运动数据的设备。将以下地址添加到 Xcode 的 Package Dependencies，依赖规则选择 Branch 并填写 `main`，然后选择 `PodsSture` 产品。
+Swift 6.2，iOS 15.4+ 或 macOS 14.2+。需要能提供耳机运动数据的设备。将以下地址添加到 Xcode 的 Package Dependencies，选择从 `1.0.0` 开始的版本范围，并添加 `PodsSture` 产品。
 
 ```text
 https://github.com/baikaihao/PodsSture.git
 ```
 
-也可在 Swift Package Manager 中声明依赖。版本 `1.0.0` 仍使用更名前的模块名。
+也可在 Swift Package Manager 中声明依赖。
 
 ```swift
-.package(url: "https://github.com/baikaihao/PodsSture.git", branch: "main")
+.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.0")
 ```
 
 宿主负责获取运动权限、判断耳机运动服务是否可用，并从 `CMHeadphoneMotionManager` 接收样本。每一路信号保留一个 `PostureTracker` 实例，按时间顺序在同一个串行上下文内调用。
@@ -87,7 +87,7 @@ struct Session {
 | 连续回放 0.5–3 米短走，3 秒内有行走输出 | 585 / 590 |
 | 模拟漏掉起立，短走从坐姿独立开始，3 秒内有行走输出 | 462 / 590 |
 
-与 1.0.0 比较，连续回放的短走 3 秒检出数持平，走停走多通过 1 组。独立从坐姿开始时，3 秒内检出从 416 段增至 462 段，整段检出从 541 段增至 551 段。另将 5,755 段标为其他活动的片段从坐姿开始，判走从 129 段增至 131 段。新增两段都在接听电话的末尾，距离下一段步行标注不足 0.25 秒。
+与[短距离起步优化前的版本](https://github.com/baikaihao/PodsSture/commit/e8dd50aee429cd65b69738a3790eefc8ecadfc92)比较，连续回放的短走 3 秒检出数持平，走停走多通过 1 组。独立从坐姿开始时，3 秒内检出从 416 段增至 462 段，整段检出从 541 段增至 551 段。另将 5,755 段标为其他活动的片段从坐姿开始，判走从 129 段增至 131 段。新增两段都在接听电话的末尾，距离下一段步行标注不足 0.25 秒。
 
 这些分数来自按人留出的权重。开发时参考过评测结果，随包权重则用全部 16 人重新训练。事件 F1 不能代表每秒姿态准确率。乘车规则还缺少独立、多人、逐段标注的验证。
 

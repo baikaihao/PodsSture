@@ -71,6 +71,23 @@ struct Session {
 - 判断短距离起步时会检查三轴加速度、转动方向和步态分数。处于颠簸背景或仅有单向转头证据时，保留原来的坐姿确认时间。
 - 戴上耳机时完全静止，单凭一段头部信号可能无法分辨站坐。下车后只走几步也可能出现延迟或漏判。
 
+## 录制、接管与回放
+
+需要逐帧回放的应用可以直接使用 `ChairMotionTracker`，它和 `PostureTracker` 共用检测器与权重。两者都要在单一串行上下文中使用。权重通过 Swift Package 的资源包加载，调用 `ChairModel.prepare()` 可在后台预热。
+
+```swift
+var tracker = ChairMotionTracker(model: try ChairModel.bundled())
+tracker.append(frame)  // frame 是包含传感器时间的 ChairMotionFrame
+let posture = tracker.state
+let isWalking = tracker.activity == .walking
+let seconds = tracker.seconds(at: frame.time)
+```
+
+- `ChairMotionTracker()` 延迟到首次有效采样时加载。加载失败时会报告 `modelUnavailable`，仍可手动纠正。需要明确报错时使用上面示例中的抛错方法。
+- `append` 只在完成推断的帧返回 `ChairPrediction`。读取实时状态用 `activity`，记录变化时用 `decision`。判定时刻以实际确认帧为准。
+- 交接时先调用 `interrupt()`，再保存可选的 `handoff`。新跟踪器收到第一帧之前调用 `try tracker.restore(handoff)`。只在同一单调时钟下恢复。
+- V2 流的普通帧先写入 `ChairFrameCodec.Code.frame.rawValue`，再用 `ChairFrameCodec.append` 写入帧和断样标记。手动纠正、复位和断流通过 `boundary` 写入。回放用 `read` 按原顺序处理全部记录。
+
 ## 评测
 
 在 [XRFv2 Plus](https://github.com/airslab2020/XRFV2) 第 4 版的 853 条 AirPods Pro 序列上按人分四折，每折 10 人训练、2 人验证、4 人留出。这里只统计真实动作标注区间内确认的同方向起坐事件，每个标注最多匹配一次。

@@ -4,14 +4,30 @@
 import CryptoKit
 import Foundation
 
-/// 由调用方提供的权重创建推断器。权重只读，复制模型时仅在首次写入各自的时序缓存时分配。
-nonisolated struct ChairModel: Sendable {
-    let version: String
+/// 可使用包内权重或指定本地文件。权重只读，复制模型时仅在首次写入各自的时序缓存时分配。
+public nonisolated struct ChairModel: Sendable {
+    // 预热、实时检测和回放共用一次校验；每个跟踪器独立保存运动历史。
+    private static let cached = Result { try ChairModel(contentsOf: bundledURL()) }
+
+    static func bundledURL() throws -> URL {
+        guard let url = Bundle.module.url(forResource: "ChairModel", withExtension: "bin") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return url
+    }
+
+    public static func bundled() throws -> ChairModel { try cached.get() }
+
+    public static func prepare() {
+        Task.detached(priority: .utility) { _ = cached }
+    }
+
+    public let version: String
     let actionTree: ChairForest
     let gaitTree: ChairForest
     var networks: ChairNetworks
 
-    init(contentsOf url: URL) throws {
+    public init(contentsOf url: URL) throws {
         try self.init(data: Data(contentsOf: url, options: .mappedIfSafe))
     }
 

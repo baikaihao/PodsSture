@@ -5,12 +5,17 @@ import Foundation
 import simd
 
 /// Core Motion 与离线模型均使用去重力的用户加速度（g）和角速度（rad/s）。
-nonisolated struct ChairSample: Sendable, Equatable {
-    var acceleration: SIMD3<Float>
-    var rotation: SIMD3<Float>
-    static let zero = ChairSample(acceleration: .zero, rotation: .zero)
+public nonisolated struct ChairSample: Sendable, Equatable {
+    public var acceleration: SIMD3<Float>
+    public var rotation: SIMD3<Float>
+    public static let zero = ChairSample(acceleration: .zero, rotation: .zero)
 
-    var isValid: Bool {
+    public init(acceleration: SIMD3<Float>, rotation: SIMD3<Float>) {
+        self.acceleration = acceleration
+        self.rotation = rotation
+    }
+
+    public var isValid: Bool {
         // 非有限值或明显损坏的读数不能进入卷积缓存，避免后续整段被污染。
         simd_abs(acceleration).max() <= 100 && simd_abs(rotation).max() <= 1_000 &&
             acceleration[0].isFinite && acceleration[1].isFinite && acceleration[2].isFinite &&
@@ -19,54 +24,90 @@ nonisolated struct ChairSample: Sendable, Equatable {
 }
 
 /// 采集瞬间同时保留模型输入和诊断字段。三轴角速度在模型内用弧度，旧报告对照列仍用度。
-nonisolated struct ChairMotionFrame: Sendable {
-    let time: Double
-    let received: Double
-    let sample: ChairSample
-    let gravity: SIMD3<Float>
-    let quaternion: SIMD4<Float>
-    let vertical: Double
-    let degrees: SIMD3<Double>
-    let ear: UInt8
+public nonisolated struct ChairMotionFrame: Sendable {
+    public let time: Double
+    public let received: Double
+    public let sample: ChairSample
+    public let gravity: SIMD3<Float>
+    public let quaternion: SIMD4<Float>
+    public let vertical: Double
+    public let degrees: SIMD3<Double>
+    public let ear: UInt8
     // 离线读取时保留采集侧的断段标记，避免孤立批次仅凭时间间隔把断段连起来。
-    var recordedGap = false
+    public var recordedGap = false
 
-    var valid: Bool {
+    public init(time: Double, received: Double, sample: ChairSample, gravity: SIMD3<Float>,
+                quaternion: SIMD4<Float>, vertical: Double, degrees: SIMD3<Double>,
+                ear: UInt8, recordedGap: Bool = false) {
+        self.time = time
+        self.received = received
+        self.sample = sample
+        self.gravity = gravity
+        self.quaternion = quaternion
+        self.vertical = vertical
+        self.degrees = degrees
+        self.ear = ear
+        self.recordedGap = recordedGap
+    }
+
+    public var valid: Bool {
         ChairFrameCodec.validTime(time) && received.isFinite && sample.isValid && ear <= 2
     }
 }
 
 /// 正式记录接管同一副耳机时，检测器已切断卷积历史。只需保存可跨过这条边界的状态。
-nonisolated struct ChairHandoff: Codable, Sendable, Equatable {
-    let sensor: Double
-    let start: Double
-    let activity: UInt8
-    let ear: UInt8
-    let manual: Bool
-    let evidence: String?
-    var remaining: Int?
-    var origin: Double?
+public nonisolated struct ChairHandoff: Codable, Sendable, Equatable {
+    public let sensor: Double
+    public let start: Double
+    public let activity: UInt8
+    public let ear: UInt8
+    public let manual: Bool
+    public let evidence: String?
+    public var remaining: Int?
+    public var origin: Double?
+
+    public init(sensor: Double, start: Double, activity: UInt8, ear: UInt8, manual: Bool,
+                evidence: String?, remaining: Int? = nil, origin: Double? = nil) {
+        self.sensor = sensor
+        self.start = start
+        self.activity = activity
+        self.ear = ear
+        self.manual = manual
+        self.evidence = evidence
+        self.remaining = remaining
+        self.origin = origin
+    }
 }
 
 /// 按状态改变和动作确认记录。peak 是证据峰而非人体动作起点，不能自动用于历史回填。
-nonisolated struct ChairDecisionTrace: Codable, Sendable {
-    let sensor: Double
-    let activity: UInt8
-    let evidence: String
-    let transition: UInt8?
-    let peak: Double?
-    let score: Double?
+public nonisolated struct ChairDecisionTrace: Codable, Sendable {
+    public let sensor: Double
+    public let activity: UInt8
+    public let evidence: String
+    public let transition: UInt8?
+    public let peak: Double?
+    public let score: Double?
+
+    public init(sensor: Double, activity: UInt8, evidence: String, transition: UInt8?,
+                peak: Double?, score: Double?) {
+        self.sensor = sensor
+        self.activity = activity
+        self.evidence = evidence
+        self.transition = transition
+        self.peak = peak
+        self.score = score
+    }
 }
 
 /// 运动帧沿用原有 Debug JSONL 的 102 字节布局。监测报告在帧前加类型，边界仅存类型与时间。
-nonisolated enum ChairFrameCodec {
-    static let size = 102
-    enum Code: UInt8, Sendable { case frame = 0, reset = 1, sitting = 2, standing = 3, sampleGap = 4 }
+public nonisolated enum ChairFrameCodec {
+    public static let size = 102
+    public enum Code: UInt8, Sendable { case frame = 0, reset = 1, sitting = 2, standing = 3, sampleGap = 4 }
 
     // 系统开机时钟为非负秒。拒绝数量级大到无法再表示采样间隔的损坏时间戳。
-    static func validTime(_ value: Double) -> Bool { (0...1e12).contains(value) }
+    public static func validTime(_ value: Double) -> Bool { (0...1e12).contains(value) }
 
-    static func append(_ frame: ChairMotionFrame, gap: Bool, to frames: inout Data) {
+    public static func append(_ frame: ChairMotionFrame, gap: Bool, to frames: inout Data) {
         let a = frame.sample.acceleration
         let g = frame.gravity
         let w = frame.sample.rotation
@@ -92,14 +133,14 @@ nonisolated enum ChairFrameCodec {
         frames.append((gap || frame.recordedGap ? 1 : 0) | (finite && projectionValid ? 0 : 2))
     }
 
-    static func boundary(_ code: Code, time: Double, to data: inout Data) {
+    public static func boundary(_ code: Code, time: Double, to data: inout Data) {
         precondition(code != .frame)
         data.append(code.rawValue)
         withUnsafeBytes(of: time.bitPattern.littleEndian) { data.append(contentsOf: $0) }
     }
 
     /// 遇到未知类型、截断块或非法输入立刻报错，不尝试在运动数据中搜索下一个边界。
-    static func read(_ data: Data, consume: (Code, Double, ChairMotionFrame?) throws -> Void) throws {
+    public static func read(_ data: Data, consume: (Code, Double, ChairMotionFrame?) throws -> Void) throws {
         try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             var offset = 0
             func number(_ at: Int) -> Double {

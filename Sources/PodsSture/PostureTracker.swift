@@ -21,7 +21,7 @@ public struct PostureTracker {
 
     /// 内置权重随 Swift 包分发。读取及校验失败时抛出错误，避免静默关闭识别。
     public init() throws {
-        try self.init(weightsURL: Self.resource("ChairModel", extension: "bin"))
+        tracker = ChairMotionTracker(model: try ChairModel.bundled())
     }
 
     /// 可把完整许可文本放在应用的「关于」或「开源声明」里。

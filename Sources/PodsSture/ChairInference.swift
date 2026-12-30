@@ -3,16 +3,17 @@
 
 import Foundation
 
+/// 每次推断的输出。连续冻结等无效输入不会改变跟踪器公布的姿态。
+public nonisolated struct ChairPrediction: Sendable {
+    public let activity: ChairActivity
+    let mark: ChairActionDetector.Mark?
+    public let valid: Bool
+    let remaining: Int?
+    let rideSeat: Bool
+}
+
 /// 只读按传感器时钟排列的 25 Hz 六轴流。与离线回放共用相同的逐帧入口。
 nonisolated struct ChairInference: Sendable {
-    struct Decision: Sendable {
-        let activity: ChairActivity
-        let mark: ChairActionDetector.Mark?
-        let valid: Bool
-        let remaining: Int?
-        let rideSeat: Bool
-    }
-
     private let model: ChairModel
     private var networks: ChairNetworks
     private var features = ChairMotionFeatures()
@@ -36,7 +37,7 @@ nonisolated struct ChairInference: Sendable {
         block.reserveCapacity(5)
     }
 
-    mutating func append(_ sample: ChairSample, time: Double, manualStanding: Bool = false) -> Decision? {
+    mutating func append(_ sample: ChairSample, time: Double, manualStanding: Bool = false) -> ChairPrediction? {
         guard time.isFinite, sample.isValid else { return nil }
         // 训练语料中会出现连续重复的六轴帧。第四次起屏蔽输入，超过十次时切断整条卷积历史。
         if sample == last {
@@ -91,7 +92,7 @@ nonisolated struct ChairInference: Sendable {
         state.append(scores, energy: energy, walking: max(walking, recovery), allowsStart: allowsStart,
                      mark: mark, tick: tick, initial: time - (begin ?? time) < 36, valid: valid,
                      rideDetected: rideDetected, shortStep: shortStep)
-        return Decision(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
+        return ChairPrediction(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
                         rideSeat: state.activity == .sitting && state.riding)
     }
 }

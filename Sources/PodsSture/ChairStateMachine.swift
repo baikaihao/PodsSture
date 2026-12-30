@@ -4,14 +4,14 @@
 import Foundation
 
 /// 历史、提醒与健康页继续使用两种已知姿态，保持原有 Codable 编码。
-nonisolated enum ChairPosture: Codable, Sendable {
+public nonisolated enum ChairPosture: Codable, Sendable {
     case sitting, standing
 }
 
-nonisolated enum ChairActivity: UInt8, Sendable {
+public nonisolated enum ChairActivity: UInt8, Sendable {
     case unknown, sitting, standing, walking
 
-    var posture: ChairPosture? {
+    public var posture: ChairPosture? {
         switch self {
         case .unknown: nil
         case .sitting: .sitting

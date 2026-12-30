@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+.DS_Store
+*.bin
+*.pt
+*.pkl
+*.h5
+*.jsonl
+__pycache__/
+!Sources/AirPodsPosture/Resources/ChairModel.bin

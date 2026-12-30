@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, AirPodsPosture by PodsStats（baikaihao） https://github.com/baikaihao/AirPodsPosture
+
+import Foundation
+
+/// 只读按传感器时钟排列的 25 Hz 六轴流。与离线回放共用相同的逐帧入口。
+nonisolated struct ChairInference: Sendable {
+    struct Decision: Sendable {
+        let activity: ChairActivity
+        let mark: ChairActionDetector.Mark?
+        let valid: Bool
+        let remaining: Int?
+        let rideSeat: Bool
+    }
+
+    private let model: ChairModel
+    private var networks: ChairNetworks
+    private var features = ChairMotionFeatures()
+    private var gait = ChairGaitDetector()
+    private var ride = ChairRideDetector()
+    private var actions = ChairActionDetector()
+    private var state: ChairStateMachine
+    private var block = [SIMD8<Float>]()
+    private var last: ChairSample?
+    private var repeats = 0
+    private var tick = 0
+    private(set) var begin: Double?
+    private var previousTick: Double?
+
+    init(model: ChairModel, initial: ChairActivity = .unknown, remaining: Int? = nil,
+         begin: Double? = nil, inferredSeat: Bool = false, riding: Bool = false) {
+        self.model = model
+        self.begin = begin
+        networks = model.networks
+        state = ChairStateMachine(initial: initial, remaining: remaining, inferredSeat: inferredSeat, riding: riding)
+        block.reserveCapacity(5)
+    }
+
+    mutating func append(_ sample: ChairSample, time: Double, manualStanding: Bool = false) -> Decision? {
+        guard time.isFinite, sample.isValid else { return nil }
+        // 训练语料中会出现连续重复的六轴帧。第四次起屏蔽输入，超过十次时切断整条卷积历史。
+        if sample == last {
+            repeats = min(11, repeats + 1)
+            if repeats > 10 { return nil }
+        } else {
+            if repeats > 10 {
+                let carry = state.activity == .walking && time + 0.16 - (previousTick ?? time) <= 1.000001
+                // 冻结后丢弃旧动作窗口，保留姿态和复核进度。真正的断样由外层按帧时间处理。
+                let posture = ChairActivity(posture: state.activity.posture)
+                self = ChairInference(model: model, initial: carry ? .walking : posture,
+                                      remaining: state.remaining(after: tick), begin: begin,
+                                      inferredSeat: state.inferredSeat, riding: state.riding)
+            }
+            repeats = 0
+        }
+        last = sample
+        let valid = repeats < 4
+        block.append(features.append(valid ? sample : .zero))
+        guard block.count == 5 else { return nil }
+        defer {
+            block.removeAll(keepingCapacity: true)
+            previousTick = time
+            tick += 1
+        }
+        if begin == nil { begin = time }
+        let action = features.action()
+        let primary = model.actionTree.probabilities(action)
+        let steps = features.gait()
+        let walking = model.gaitTree.probabilities(steps)[0]
+        let energy = SIMD3(Double(steps[0]), Double(steps[1]), Double(steps[2]))
+        let scores = networks.predict(block, tree: primary)
+        let rhythm = features.rhythm()
+        let recovery = gait.recovery(rhythm, energy: energy)
+        let riding = state.activity == .sitting && state.riding
+        let rotationChange = Double(steps[3])
+        // 恢复分数也可能被连续车震抬高。复核只用原始步态树分数，避免用同一节律重复佐证。
+        let allowsStart = gait.allowsStart(energy: energy, rotationChange: rotationChange,
+                                           rhythm: Double(rhythm.x), walking: walking,
+                                           seated: state.activity == .sitting, valid: valid, riding: riding,
+                                           rotationSpan: riding ? features.rotationSpan(action) : 0)
+        let mark = actions.append(scores, walking: walking, valid: valid, tick: tick, time: time,
+                                  activity: state.activity, energy: energy,
+                                  turning: features.hasDominantSideRotation(action))
+        // 明确起坐后重新观察，手动站立不能被被动颠簸推翻。
+        if mark != nil { ride = ChairRideDetector() }
+        let rideDetected = !manualStanding && mark == nil &&
+            ride.append(energy: energy, rotationChange: rotationChange, rhythm: Double(rhythm.x),
+                        walking: walking, valid: valid)
+        state.append(scores, energy: energy, walking: max(walking, recovery), allowsStart: allowsStart,
+                     mark: mark, tick: tick, initial: time - (begin ?? time) < 36, valid: valid,
+                     rideDetected: rideDetected)
+        return Decision(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
+                        rideSeat: state.activity == .sitting && state.riding)
+    }
+}

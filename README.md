@@ -1,6 +1,6 @@
-# AirPodsPosture
+# PodsSture
 
-**AirPodsPosture by PodsStats（baikaihao）** · [项目主页](https://github.com/baikaihao/AirPodsPosture) · [BSD-2-Clause](LICENSE)
+**PodsSture by PodsStats（baikaihao）** · [项目主页](https://github.com/baikaihao/PodsSture) · [BSD-2-Clause](LICENSE)
 
 用 AirPods 的六轴运动数据连续判断**坐着、站立、行走**。在本地完成推断，Swift 包已包含约 2 MB 的模型权重。无需相机、定位、网络请求或手机运动数据。
 
@@ -8,22 +8,22 @@ A Swift package for on-device sitting, standing and walking detection from AirPo
 
 ## 接入
 
-Swift 6.2，iOS 15.4+ 或 macOS 14.2+。需要能提供耳机运动数据的设备。将以下地址添加到 Xcode 的 Package Dependencies，选择 `AirPodsPosture` 产品。
+Swift 6.2，iOS 15.4+ 或 macOS 14.2+。需要能提供耳机运动数据的设备。将以下地址添加到 Xcode 的 Package Dependencies，依赖规则选择 Branch 并填写 `main`，然后选择 `PodsSture` 产品。
 
 ```text
-https://github.com/baikaihao/AirPodsPosture.git
+https://github.com/baikaihao/PodsSture.git
 ```
 
-也可在 Swift Package Manager 中声明依赖。
+也可在 Swift Package Manager 中声明依赖。版本 `1.0.0` 仍使用更名前的模块名。
 
 ```swift
-.package(url: "https://github.com/baikaihao/AirPodsPosture.git", from: "1.0.0")
+.package(url: "https://github.com/baikaihao/PodsSture.git", branch: "main")
 ```
 
 宿主负责获取运动权限、判断耳机运动服务是否可用，并从 `CMHeadphoneMotionManager` 接收样本。每一路信号保留一个 `PostureTracker` 实例，按时间顺序在同一个串行上下文内调用。
 
 ```swift
-import AirPodsPosture
+import PodsSture
 import CoreMotion
 
 struct Session {
@@ -91,13 +91,13 @@ struct Session {
 
 这些分数来自按人留出的权重。开发时参考过评测结果，随包权重则用全部 16 人重新训练。事件 F1 不能代表每秒姿态准确率。乘车规则还缺少独立、多人、逐段标注的验证。
 
-[模型与数据来源](Sources/AirPodsPosture/Resources/SOURCES.md)列出了数据出处、处理方式、权重标识和已知授权边界。仓库不含个人录制文件、训练集或训练流水线。`Tools/export.py` 只负责把兼容的训练产物转换为模型文件，仅适用于可信的本地输入。
+[模型与数据来源](Sources/PodsSture/Resources/SOURCES.md)列出了数据出处、处理方式、权重标识和已知授权边界。仓库不含个人录制文件、训练集或训练流水线。`Tools/export.py` 只负责把兼容的训练产物转换为模型文件，仅适用于可信的本地输入。
 
 ## 署名与分发 · Attribution
 
 代码及本项目有权授权的权重采用 [BSD-2-Clause](LICENSE)。发布源码须保留完整版权声明、许可条件和免责声明。分发二进制或带有本包的应用时，请在关于页、开源声明、随附文档或其他随产品提供的材料中保留同样的完整文本。来源和链接已写入版权声明。
 
-> AirPodsPosture by PodsStats（baikaihao） https://github.com/baikaihao/AirPodsPosture
+> PodsSture by PodsStats（baikaihao） https://github.com/baikaihao/PodsSture
 
 可直接在应用的开源声明中显示以下接口返回的完整内容。
 

@@ -1,4 +1,4 @@
-# AirPodsPosture · Model sources
+# PodsSture · Model sources
 
 The bundled model uses only the earbud motion stream at inference time. Training used activity labels, motion signals and timing annotations from the following sources. This package contains trained parameters and no participant recordings.
 

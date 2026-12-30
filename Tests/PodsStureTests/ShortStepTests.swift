@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Copyright (c) 2026, AirPodsPosture by PodsStats（baikaihao） https://github.com/baikaihao/AirPodsPosture
+// Copyright (c) 2026, PodsSture by PodsStats（baikaihao） https://github.com/baikaihao/PodsSture
 
 import Testing
-@testable import AirPodsPosture
+@testable import PodsSture
 
 @MainActor struct ShortStepTests {
     private func stepScores(_ moving: Double) -> ChairScores {

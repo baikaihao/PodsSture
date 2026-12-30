@@ -7,4 +7,4 @@
 *.h5
 *.jsonl
 __pycache__/
-!Sources/AirPodsPosture/Resources/ChairModel.bin
+!Sources/PodsSture/Resources/ChairModel.bin

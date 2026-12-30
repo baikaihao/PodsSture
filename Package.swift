@@ -13,6 +13,7 @@ let package = Package(
                 .copy("Resources/LICENSE.txt"),
                 .copy("Resources/SOURCES.md")
             ]
-        )
+        ),
+        .testTarget(name: "AirPodsPostureTests", dependencies: ["AirPodsPosture"])
     ]
 )

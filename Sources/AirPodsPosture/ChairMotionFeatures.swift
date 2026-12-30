@@ -122,6 +122,22 @@ nonisolated struct ChairMotionFeatures: Sendable {
         return Double(simd_length(SIMD3(action[57], action[58], action[59]))) / 25
     }
 
+    struct ShortStep: Sendable {
+        let accelerating: Bool
+        let varyingRotation: Bool
+    }
+
+    /// 复用步态树的 0.8 秒加速度均方根和两档均值。与前 1.6 秒的整体水平比较，区分起步和余振。
+    func shortStep(gait: [Float], action: [Float]) -> ShortStep? {
+        guard count >= 20, gait[8] > 0.08 else { return nil }
+        // 动作树第 4 窗是最近 1 秒。单向转头时，角速度均值的模接近模的均值。
+        // 不足一秒时树会复制首帧，不能据此提前推翻坐姿。
+        let offset = 70 + 70 + 45
+        let rotation = SIMD3(action[offset + 3], action[offset + 4], action[offset + 5])
+        let varying = count >= 25 && simd_length(rotation) < 0.90 * action[offset + 8]
+        return ShortStep(accelerating: count >= 40 && gait[0] > 1.25 * gait[28], varyingRotation: varying)
+    }
+
     func gait() -> [Float] {
         var result = [Float]()
         result.reserveCapacity(108)

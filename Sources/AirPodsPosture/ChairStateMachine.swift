@@ -40,6 +40,7 @@ nonisolated struct ChairStateMachine: Sendable {
     private var seatEvidence = ChairWindow(50, filling: SIMD2<Int32>.zero)
     private var seatVotes = SIMD2<Int32>.zero
     private var run = 0
+    private var lastSeatedStep = -2
     private var done = 0
     private var pending = 0
     private var peak = -30
@@ -145,7 +146,7 @@ nonisolated struct ChairStateMachine: Sendable {
 
     mutating func append(_ scores: ChairScores, energy: SIMD3<Double>, walking: Double, allowsStart: Bool,
                          mark: ChairActionDetector.Mark?, tick: Int, initial: Bool, valid: Bool,
-                         rideDetected: Bool = false) {
+                         rideDetected: Bool = false, shortStep: ChairMotionFeatures.ShortStep? = nil) {
         let posture = postureEvidence(scores, energy, initial: initial, valid: valid)
         if let mark {
             riding = false
@@ -180,7 +181,10 @@ nonisolated struct ChairStateMachine: Sendable {
         let strongStep = a > 0.085 && change > 0.026
         let ready = a > 0.073 && change > 0.022 && now > 0.84 && moving > 0.39
         let starts = probability >= 0.61 && (reliable || walking >= 0.88)
-        let continues = probability >= 0.48 || (walking >= 0.34 && moving >= 0.25)
+        // 由站姿起步的第一秒内，两步之间模型分数可能短暂回落。运动减弱时仍按原规则停步。
+        let pulse = shortStep != nil && now > 0.84 && a > max(0.10, 0.20 * energy.y) && change > 0.035
+        let betweenSteps = activity == .walking && previous == .standing && tick - start < 5 && pulse && moving >= 0.25
+        let continues = betweenSteps || probability >= 0.48 || (walking >= 0.34 && moving >= 0.25)
         if reliable { peak = tick }
         if strongStep { strong = tick }
         let enough = activity == .standing || (probability > 0.67 && (a > 0.068 || walking > 0.93)) ||
@@ -210,10 +214,20 @@ nonisolated struct ChairStateMachine: Sendable {
             }
         } else {
             // 首次判走后停步也会保留站姿，快速起步需有前一个窗口的运动证据。
-            let quick = (activity == .standing && probability > 0.67 && strongStep) ||
+            let restarting = pulse && moving > 0.50 && shortStep?.accelerating == true
+            let quick = (activity == .standing && ((probability > 0.67 && strongStep) || restarting)) ||
                 (activity == .unknown && walking > 0.76 && a > 0.095 && movement[1].x > 0)
-            // 推断的坐姿仍需通过颠簸复核，但不要求像手选或明确坐下一样持续起步。
-            let required = activity == .sitting && !inferredSeat ? ChairGaitDetector.seatedTicks : (quick ? 1 : 2)
+            let required: Int
+            if activity == .sitting && !inferredSeat {
+                // 仍需连续 3 次起步。最后两次须有直立、行走和步态共同支持，单向转头仍等 7 次。
+                // 比较推断序号，确保无效帧、被拦截的颠簸或起坐事件都会打断这两次确认。
+                let supported = allowsStart && shortStep != nil && now > 0.98 && moving > 0.70
+                let early = supported && lastSeatedStep == tick - 1 && shortStep?.varyingRotation == true
+                if supported { lastSeatedStep = tick }
+                required = early ? 3 : ChairGaitDetector.seatedTicks
+            } else {
+                required = quick ? 1 : 2
+            }
             // 复核只作用于起步。明确起立和已在进行的步行沿用原判断，拦下的时长不累计为长走。
             if !allowsStart { run = min(run, required - 1) }
             if tick >= 4, tick - lastChange >= 4, run >= required {

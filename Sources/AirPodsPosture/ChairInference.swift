@@ -86,9 +86,11 @@ nonisolated struct ChairInference: Sendable {
         let rideDetected = !manualStanding && mark == nil &&
             ride.append(energy: energy, rotationChange: rotationChange, rhythm: Double(rhythm.x),
                         walking: walking, valid: valid)
+        let shortStep = gait.allowsShortStep && !state.riding && !rideDetected
+            ? features.shortStep(gait: steps, action: action) : nil
         state.append(scores, energy: energy, walking: max(walking, recovery), allowsStart: allowsStart,
                      mark: mark, tick: tick, initial: time - (begin ?? time) < 36, valid: valid,
-                     rideDetected: rideDetected)
+                     rideDetected: rideDetected, shortStep: shortStep)
         return Decision(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
                         rideSeat: state.activity == .sitting && state.riding)
     }

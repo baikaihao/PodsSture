@@ -23,6 +23,7 @@ nonisolated struct ChairGaitDetector: Sendable {
     private var context = ChairWindow(contextTicks, filling: Point())
     private var recent = ChairWindow(seatedTicks, filling: SIMD4<Double>.zero)
     private var count = 0
+    private(set) var allowsShortStep = false
 
     /// 5 Hz 下最近 7 次是待确认的起步，之前最多 43 次只用于判断环境，避免把起步本身当作颠簸。
     /// 角速度变化量与角速度同为 rad/s。相对变化大且伴随加速度时，检查振动是否早在迈步前就存在。
@@ -57,6 +58,10 @@ nonisolated struct ChairGaitDetector: Sendable {
         let early = seated && total >= Self.seatedTicks && total * 2 > count
         // 已明确坐姿时，约 1.6 秒颠簸就值得复核。其他姿态要求约 7 秒，避免拦截停步后的重启。
         let sustained = prior >= (seated ? 8 : 35)
+        // 提前确认比普通起步更保守。背景或近窗已有明显颠簸时，即使通过下方复核也要等足原来的时长。
+        // 只看原始步态分，不能用上一次行走留下的恢复分数缩短等待。
+        allowsShortStep = valid && !riding && prior < 8 && current < 4 && energy.y > 0.30 &&
+            rotationChange < 0.32 * energy.y && walking > (seated ? 0.40 : 0.15)
         guard sustained || early || riding else { return true }
 
         var mean = SIMD4<Double>.zero

@@ -169,10 +169,12 @@ public nonisolated struct ChairMotionTracker {
             // 初次佩戴时，基础步态常比完整首窗先到。可疑的判走及其停步先不发布，
             // 后续帧仍可确认持续步态。明确起坐、手动纠正、续计和缺少复核输入时走原路径。
             let initialUpright = state == nil && result.activity.posture == .standing && result.mark == nil
+            if result.sustainedStride { review.noteBaseStride(at: time) }
+            // 落脚冲击可与真实步行同时出现。开场和坐姿纠错都要求两套检测同时通过。
+            let confirmedStride = result.sustainedStride && review.supportsStride(at: time)
             // 同一次起步被否决后，基础状态可以一直是走路，不能只等下一次状态切换。
-            let recovered = holdingSeat && !manual && state == .sitting && rawActivity == .walking &&
-                result.sustainedStride && review.supportsStride(at: time)
-            if initialUpright && review.waitForStride {
+            let recovered = holdingSeat && !manual && state == .sitting && rawActivity == .walking && confirmedStride
+            if initialUpright && review.waitForStride && !confirmedStride {
                 rawActivity = result.activity
             } else if result.activity != rawActivity || result.mark != nil || initialUpright || recovered {
                 publish(result, at: time, recovered: recovered)
@@ -183,7 +185,8 @@ public nonisolated struct ChairMotionTracker {
             }
         }
         if !manual, let checked, checked != state {
-            holdingSeat = false
+            // 复核已经否决的步行不能再作为下一轮的站立依据。等新起步或持续步态重新确认。
+            holdingSeat = checked == .sitting && rawActivity == .walking
             activity = checked == .standing && rawActivity == .walking ? .walking : ChairActivity(posture: checked)
             start = time
             remaining = checked == .standing ? ChairStateMachine.longWalkHold : nil

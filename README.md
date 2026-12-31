@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/baikaihao/PodsSture/releases/tag/1.0.4"><img alt="Swift Package 1.0.4" src="https://img.shields.io/badge/SwiftPM-1.0.4-087F83?style=flat"></a>
+  <a href="https://github.com/baikaihao/PodsSture/releases/tag/1.0.5"><img alt="Swift Package 1.0.5" src="https://img.shields.io/badge/SwiftPM-1.0.5-087F83?style=flat"></a>
   <a href="Package.swift"><img alt="Swift 6.2" src="https://img.shields.io/badge/Swift-6.2-E45A32?style=flat"></a>
   <a href="LICENSE"><img alt="BSD-2-Clause" src="https://img.shields.io/badge/License-BSD--2--Clause-52678D?style=flat"></a>
 </p>
@@ -36,13 +36,13 @@ PodsSture 是 <a href="https://apps.apple.com/cn/app/podsstats/id6834255787"><im
 
 上表用假设的确认时刻演示计时规则。实际检测从动作被确认的那一帧开始计时。
 
-**1.0.4 更新**　修复起身走了一段路，状态却一直停在坐姿的问题。即使最初几步没被确认，跟踪器也会在持续步行时重新判断。[查看评测与限制](#评测)
+**1.0.5 更新**　修复开始监测时已在步行却长时间提示暂定坐姿，以及连续落脚冲击导致走路中途被改判为坐姿的问题。[查看步态识别与回放记录](Docs/GaitDetection.md)
 
 ## 快速接入
 
 ### 安装 Swift 包
 
-在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.4`，将 `PodsSture` 加到应用目标。
+在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.5`，将 `PodsSture` 加到应用目标。
 
 ```text
 https://github.com/baikaihao/PodsSture.git
@@ -55,7 +55,7 @@ https://github.com/baikaihao/PodsSture.git
 
 ```swift
 // Package 的 dependencies
-.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.4")
+.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.5")
 
 // target 的 dependencies
 .product(name: "PodsSture", package: "PodsSture")

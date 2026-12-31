@@ -23,6 +23,60 @@ struct ChairReviewTests {
         #expect(strong())
     }
 
+    private func footfall(_ t: Double) -> ChairMotionFrame {
+        let phase = (t - 7) * 2.25 * 2 * Double.pi
+        let noise = sin(t * 17) * 0.001
+        let moving = (7..<20).contains(t) ? 1.0 : 0.0
+        let a = SIMD3(0.105 * sin(phase / 2), 0.083 * sin(phase + 0.4),
+                      0.5 * (sin(phase) + 0.4 * cos(2 * phase)))
+        let w = SIMD3(0.67 * cos(phase), 0.52 * cos(phase / 2), 0.39 * sin(phase + 0.5))
+        let sample = ChairSample(acceleration: SIMD3<Float>(noise + moving * a),
+                                 rotation: SIMD3<Float>(noise + moving * w))
+        return ChairMotionFrame(time: 100 + t, received: 100.01 + t, sample: sample,
+                                gravity: SIMD3(0, 0, -1), quaternion: .zero, vertical: 0, degrees: .zero, ear: 1)
+    }
+
+    @Test func walkingAtStartupSurvivesRepeatedImpacts() throws {
+        var tracker = ChairMotionTracker()
+        var decisions = [String]()
+        var firstWalk: Double?
+        var tentativeSeat = false
+        // 从脚步已经连续出现时开始监测，跨过多轮坐姿复核，随后原地停步。
+        for i in 0...900 {
+            let elapsed = Double(i) / 50
+            let point = footfall(7 + elapsed)
+            tracker.append(point)
+            if tracker.preview == .tentativeSitting { tentativeSeat = true }
+            if let decision = tracker.decision {
+                decisions.append(decision.evidence)
+                if firstWalk == nil && tracker.activity == .walking { firstWalk = elapsed }
+            }
+        }
+        let start = try #require(firstWalk)
+        #expect(start >= 2.5 && start < 5)
+        #expect(!tentativeSeat)
+        #expect(decisions == ["motionWalk", "motionStop"])
+        #expect(tracker.activity == .standing)
+    }
+
+    @Test func passiveBumpsAtStartupDoNotStartWalking() {
+        var tracker = ChairMotionTracker()
+        for i in 0...600 {
+            let t = Double(i) / 50
+            let phase = 2 * Double.pi * 2.1 * t
+            // 步频附近的周期性颠簸，缺少随脚步交替的头部转动。
+            let acceleration = SIMD3(0.03 * cos(phase / 2), 0.10 * sin(phase), 0.16 * sin(phase + 0.7))
+            let rotation = SIMD3(0.07 * sin(1.8 * phase), 0.07 * cos(1.5 * phase), 0.07 * sin(2.1 * phase))
+            let sample = ChairSample(acceleration: SIMD3<Float>(acceleration), rotation: SIMD3<Float>(rotation))
+            tracker.append(ChairMotionFrame(time: t, received: t + 0.01, sample: sample,
+                gravity: SIMD3(0, 0, -1), quaternion: .zero, vertical: 0, degrees: .zero, ear: 1))
+            if tracker.state == .standing || tracker.preview == .likelyWalking {
+                Issue.record("第 \(t) 秒将颠簸误认为步行")
+                return
+            }
+        }
+    }
+
     @Test func repeatedFootfallsCanReleaseARejectedStart() throws {
         var tracker = ChairMotionTracker(model: try ChairModel.bundled())
         try tracker.restore(.init(sensor: 100, start: 40, activity: 1, ear: 1, manual: false,
@@ -32,16 +86,7 @@ struct ChairReviewTests {
         // 纯合成信号。先静坐 7 秒，随后每步都有垂直冲击且左右交替摆动，最后停稳。
         for i in 1...1250 {
             let t = Double(i) / 50
-            let phase = (t - 7) * 2.25 * 2 * Double.pi
-            let noise = sin(t * 17) * 0.001
-            let moving = (7..<20).contains(t) ? 1.0 : 0.0
-            let a = SIMD3(0.105 * sin(phase / 2), 0.083 * sin(phase + 0.4),
-                          0.5 * (sin(phase) + 0.4 * cos(2 * phase)))
-            let w = SIMD3(0.67 * cos(phase), 0.52 * cos(phase / 2), 0.39 * sin(phase + 0.5))
-            let sample = ChairSample(acceleration: SIMD3<Float>(noise + moving * a),
-                                     rotation: SIMD3<Float>(noise + moving * w))
-            let point = ChairMotionFrame(time: 100 + t, received: 100.01 + t, sample: sample,
-                                         gravity: SIMD3(0, 0, -1), quaternion: .zero, vertical: 0, degrees: .zero, ear: 1)
+            let point = footfall(t)
             if tracker.append(point)?.activity == .walking && tracker.state == .sitting { held = true }
             if let decision = tracker.decision {
                 decisions.append(decision.evidence)

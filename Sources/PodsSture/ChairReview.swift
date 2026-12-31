@@ -21,8 +21,9 @@ nonisolated struct ChairReview {
     private var arrival = 0.0
     private var sawMotion = false
     private(set) var preview: ChairPreview?
-    private var activeStride = false
+    private var awaitingStride = false
     private var strideTime: Double?
+    private var lastBaseStride: Double?
     private var recoveredWalk = false
 
     // 半秒更新的复核窗口须独立支持走路。过期或缺失的窗口不能参与确认。
@@ -31,9 +32,13 @@ nonisolated struct ChairReview {
         return (0...0.75).contains(time - strideTime)
     }
 
+    mutating func noteBaseStride(at time: Double) {
+        lastBaseStride = time
+    }
+
     // 仅对尚无历史的原生信号等待首窗。25 Hz、无重力或失效窗口仍使用原检测器。
     var waitForStride: Bool {
-        if tick > 0 { return preview != nil && !activeStride }
+        if tick > 0 { return awaitingStride }
         guard frames.count >= 4, let first = frames.first,
               (0.81...1.21).contains((first.gravity * first.gravity).sum()) else { return false }
         return (1...3).filter { frames[$0].time - frames[$0 - 1].time < 0.030 }.count >= 2
@@ -50,7 +55,9 @@ nonisolated struct ChairReview {
         preview = nil
         candidate = nil
         sawMotion = false
+        awaitingStride = false
         strideTime = nil
+        lastBaseStride = nil
         recoveredWalk = false
         if elapsed > 5 { events.gap5 = t }
     }
@@ -58,7 +65,9 @@ nonisolated struct ChairReview {
     mutating func record(_ activity: ChairActivity, reason: String, at time: Double, score: Double?,
                          recovered: Bool = false) {
         recoveredWalk = recovered
+        awaitingStride = false
         strideTime = nil
+        lastBaseStride = nil
         events.current = .init(rawValue: Int(activity.rawValue)) ?? .unset
         candidate = nil
         preview = nil
@@ -95,6 +104,7 @@ nonisolated struct ChairReview {
             frames.removeFirst(frames.prefix { $0.time < start }.count)
         }
         // 当前帧只标记上一窗口截止，不能提前进入其特征或被当作已发生的动作。
+        awaitingStride = false
         strideTime = nil
         guard let x = StartupHint.analyze(frames) else {
             candidate = nil
@@ -110,33 +120,44 @@ nonisolated struct ChairReview {
             preview = nil
             return nil
         }
-        if x.sustainedMotion && scores.walking > 0.75 { strideTime = t }
+        let likelyStride = x.sustainedMotion && scores.walking > 0.75
+        if likelyStride { strideTime = t }
         if raw == .unknown {
-            var walk = x.sustainedMotion && !x.impact && scores.walking > 0.5
+            var walk = likelyStride || (x.sustainedMotion && !x.impact && scores.walking > 0.5)
             if !walk, tick == 0, x.strongStride, let extra = models.stride.estimate(acceleration: a, rotation: r) {
                 walk = StrideMotion.additional(x, original: scores.walking, auxiliary: extra)
             }
-            preview = walk ? .likelyWalking : .tentativeSitting
+            // 持续运动伴随冲击时，证据不足就继续识别。隐藏提示不能放行计时。
+            if walk {
+                preview = .likelyWalking
+            } else {
+                preview = x.sustainedMotion && x.impact ? nil : .tentativeSitting
+            }
             // 初始计时要求基础动作与当前窗相互支持。辅助网络的提示不能单独启动计时。
-            activeStride = x.sustainedMotion && !x.impact &&
+            let activeStride = x.sustainedMotion && !x.impact &&
                 (scores.walking > 0.5 || (x.strongStride && !x.verticalNoise))
+            awaitingStride = !activeStride
         }
+        // 落脚时复核分数可能短暂下降。只采纳当前窗口内的强步态，停步或有下坐迹象时恢复冲击过滤。
+        let baseStride = lastBaseStride.map { $0 >= first.time } ?? false
+        let footfalls = (likelyStride || baseStride) && scores.sitAction < 0.5 && scores.descending < 0.5
+        let impact = x.impact && !(raw == .walking && x.sustainedMotion && footfalls)
         lastResult = evidence.update(.init(time: end, received: delivery, events: events,
-            motion: x.sustainedMotion, proposed: x.proposesStanding, impact: x.impact,
+            motion: x.sustainedMotion, proposed: x.proposesStanding, impact: impact,
             native: true, verticalNoise: x.verticalNoise, tilted: x.angle > 20, scores: scores))
         // 仅由连续复核启动计时时，要求两个不重叠窗口同意且确实发生过运动。
         // 仅有静止、低分或首屏的默认坐姿都不构成确认。
         if !scores.still && !x.impact { sawMotion = true }
         guard lastResult != .unavailable,
-              raw != .unknown || (sawMotion && tick > 0 && preview != .likelyWalking) else {
+              raw != .unknown || (sawMotion && tick > 0 && preview == .tentativeSitting) else {
             candidate = nil
             return nil
         }
         let next: ChairPosture = lastResult == .upright ? .standing : .sitting
-        // 停步后的静止不足以推断下坐。已重新确认的步行即便每步都有冲击，
-        // 也只在当前窗口仍同时支持持续运动和步态时阻止坐姿投票。
+        // 停步后的静止不足以推断下坐。
         let standingStill = raw == .standing && scores.still && !evidence.recoveredSeat
-        let walking = raw == .walking && x.sustainedMotion && (!x.impact || (recoveredWalk && scores.walking > 0.5))
+        let walking = raw == .walking && x.sustainedMotion &&
+            (!impact || (recoveredWalk && scores.walking > 0.5))
         if next == .sitting && (standingStill || walking) {
             candidate = nil
             return nil

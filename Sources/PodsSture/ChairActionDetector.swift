@@ -171,6 +171,13 @@ nonisolated struct ChairActionDetector: Sendable {
             (0...8).reduce(0.0) { max($0, mean(column, age: $1)) }
         }
 
+        // 挺直上身也会产生起立峰。结合最近三帧的复核结果和当前姿态头，避免误用动作早期的坐姿。
+        func remainsSeated(_ scores: ChairScores) -> Bool {
+            guard count >= 3, mean(.rise) < 0.20, mean(.upright) < 0.50 else { return false }
+            let seated = (mean(.seated) + scores.support[48]) * 0.5
+            return seated > 0.60
+        }
+
         func rejectsBend(_ primary: Peaks) -> Bool {
             guard count >= 10, primary.maximum(8, 6) > 0.20 || primary.maximum(21, 6) > 0.20 else { return false }
             let alreadyUp = (0..<8).allSatisfy { history[$0][Column.seated.rawValue] < 0.15 }
@@ -291,11 +298,15 @@ nonisolated struct ChairActionDetector: Sendable {
         let priorCombined = combined
         var mark = resolve(scores, primaryPeaks: a, motionPeaks: b, supportPeaks: c, walking: walking,
                            tick: tick, energy: energy)
-        // 站着弯腰再直起时不占用下一次起立。明确坐姿和行走时保留原有判断。
-        if mark?.action == .rise, activity == .standing || activity == .unknown, confirmation.rejectsBend(primary) {
-            agreed = priorAgreed
-            combined = priorCombined
-            return nil
+        // 坐着调整姿势、站着弯腰再直起都可能触发起立。撤回时一并恢复方向和冷却，保留下次真起身。
+        if mark?.action == .rise {
+            let adjustment = activity == .sitting && walking < 0.45 && confirmation.remainsSeated(scores)
+            let bend = (activity == .standing || activity == .unknown) && confirmation.rejectsBend(primary)
+            if adjustment || bend {
+                agreed = priorAgreed
+                combined = priorCombined
+                return nil
+            }
         }
         if mark == nil, !turning, !waitingForRelease,
            let candidate = confirmation.match(activity, scores: scores, walking: walking, time: time,

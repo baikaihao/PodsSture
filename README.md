@@ -22,7 +22,7 @@ PodsSture 是 PodsStats 用于实时识别和离线回放的 Swift 包。基础�
 
 ## 快速接入
 
-在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.2`，将 `PodsSture` 产品加入应用 target。
+在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.3`，将 `PodsSture` 产品加入应用 target。
 
 ```text
 https://github.com/baikaihao/PodsSture.git
@@ -35,7 +35,7 @@ https://github.com/baikaihao/PodsSture.git
 
 ```swift
 // Package 的 dependencies
-.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.2")
+.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.3")
 
 // target 的 dependencies
 .product(name: "PodsSture", package: "PodsSture")
@@ -143,7 +143,7 @@ final class PostureSession {
 - 相邻帧相隔超过 **150 毫秒**，或采样从一侧耳机切换到另一侧时，重新积累运动信号，避免将两段波形拼成一个动作。
 - 距上一有效帧 **不超过 60 秒**，可以接续站坐计时，断开的时间不计入。超过 60 秒，下一帧将重新开始识别。换耳或更换耳机也遵循同一计时规则。
 
-**坐着活动与走后落座。** 已经坐着时，若信号里有反复的急促抖动，起步需要动作网络连续支持。被拦下的步态和随后的停步不会被当作新的站立证据。明确的起立动作仍可立即生效。
+**坐着活动与走后落座。** 已经坐着时，若信号里有反复的急促抖动，起步需要动作网络连续支持。被拦下的步态和随后的停步不会被当作新的站立证据。从靠坐改为坐直时，如果步态证据较弱，检测器会结合最近三次复核结果和当前姿态判断。两路综合仍支持坐姿、起立和直立证据都不足时，检测器会撤销这次起立，保留下一次真正起身的识别机会。
 
 最后几步和坐下动作重叠时，[动作检测器](Sources/PodsSture/ChairActionDetector.swift)会把多路模型同时支持的落座信号最多保留 3 秒。步态和加速度减弱后从确认时刻开始计时。期间恢复明显走动、发生大幅转身或采样中断，都会取消这次候选。
 

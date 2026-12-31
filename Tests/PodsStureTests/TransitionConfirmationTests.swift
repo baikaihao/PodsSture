@@ -106,4 +106,45 @@ struct TransitionConfirmationTests {
         #expect(detect(.rise, spike: true).isEmpty)
         #expect(detect(.sit, tilted: true).isEmpty)
     }
+
+    @Test func sittingUpDoesNotConsumeTheNextRise() {
+        func rises(auxiliary: Bool = true, walking: Double = 0.1, riding: Bool = false,
+                   seat: Double = 0.7, rise: Double = 0.02, upright: Double = 0.05) -> [Int] {
+            var detector = ChairActionDetector()
+            var events = [Int]()
+            for tick in 0..<32 {
+                // 两个同向主峰，第一次坐直，第二次才真正离座。中间没有坐下事件重置方向。
+                let first = tick < 16
+                let peak = (6...10).contains(tick) || (18...22).contains(tick)
+                func branch(_ width: Int) -> [Double] {
+                    var x = [Double](repeating: 0, count: width)
+                    x[2] = peak ? 0.75 : 0
+                    x[5] = x[2]
+                    if width == 53 {
+                        x[48] = first ? seat : 0.05
+                        x[49] = 1 - x[48]
+                    }
+                    return x
+                }
+                var review = [Double](repeating: 0, count: 10)
+                review[2] = first ? rise : 0.90
+                review[7] = first ? 1 - upright : 0.05
+                review[8] = 1 - review[7]
+                let scores = ChairScores(primary: branch(45), motion: branch(48), support: branch(53),
+                                         transition: auxiliary ? review : nil)
+                let mark = detector.append(scores, walking: walking, valid: true, tick: tick,
+                                           time: Double(tick) / 5, activity: .sitting,
+                                           energy: SIMD3(0.18, 0.6, 0.10), riding: riding)
+                if mark?.action == .rise { events.append(tick) }
+            }
+            return events
+        }
+        #expect(rises() == [23])
+        #expect(rises(auxiliary: false) == [11])
+        #expect(rises(riding: true) == [11])
+        #expect(rises(walking: 0.8) == [11])
+        #expect(rises(seat: 0.05) == [11])
+        #expect(rises(rise: 0.8) == [11])
+        #expect(rises(seat: 0.95, upright: 0.6) == [11])
+    }
 }

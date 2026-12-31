@@ -14,7 +14,19 @@ Zhuoli Wang and Yuta Sugiura (2024). [Step-Wise Annotated Multi-Gait IMU Dataset
 
 Earbud signals and step annotations from a subset of recordings were used to train the gait classifier. Processing included time alignment, resampling, gravity removal and feature extraction.
 
-## Distributed model
+## FlexiWear BodyNet
+
+[FlexiWear BodyNet dataset, Suite-IN++](https://github.com/LannnSun/FlexiWear-bodynet-dataset). Only the additional stride classifier uses this source. Training used earbud sequences with approximate movement labels derived from the reference trajectory. The repository description does not establish separate redistribution terms for trained parameters.
+
+## Distributed models
+
+The temporal classifier uses XRFv2 Plus motion and pose-derived labels. The opening stride classifier combines XRFv2 Plus, Multi-Gait and FlexiWear BodyNet with simulated vibrations. Neither model was fitted to user recordings.
+
+- Version suffix for the complete bundle is `+review2-cad41e53+step1-9bdfd453`
+- SHA-256 of `review.psture` (PSTBOOT2) is `cad41e53bd67ee36e074eea9a48f3eb5294ca44ff8d24beaac8b322468ad176a`
+- SHA-256 of `stride.psture` (PSTSTEP1) is `9bdfd453939afc0e66c987a48825cb5a73ecaee034ed7e096c97544abc5088d3`
+
+### Base motion model
 
 - Identifier `airpods-6x25-v1-35bd31b35d8ce6ad`
 - Format `CHAIR6AX` v1

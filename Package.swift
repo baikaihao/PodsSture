@@ -10,6 +10,8 @@ let package = Package(
             name: "PodsSture",
             resources: [
                 .copy("Resources/ChairModel.bin"),
+                .copy("Resources/review.psture"),
+                .copy("Resources/stride.psture"),
                 .copy("Resources/LICENSE.txt"),
                 .copy("Resources/SOURCES.md")
             ]

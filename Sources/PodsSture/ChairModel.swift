@@ -7,7 +7,35 @@ import Foundation
 /// 可使用包内权重或指定本地文件。权重只读，复制模型时仅在首次写入各自的时序缓存时分配。
 public nonisolated struct ChairModel: Sendable {
     // 预热、实时检测和回放共用一次校验；每个跟踪器独立保存运动历史。
-    private static let cached = Result { try ChairModel(contentsOf: bundledURL()) }
+    private static let cached = Result {
+        var model = try ChairModel(contentsOf: bundledURL())
+        model.review = try ReviewModels.bundled()
+        model.version += "+review2-cad41e53+step1-9bdfd453"
+        return model
+    }
+
+    // 自定义旧模型仍可独立评测，不能混入其他训练折的复核权重。
+    private(set) var review: ReviewModels?
+    struct ReviewModels: Sendable {
+        let network: CausalPosture
+        let stride: StrideMotion
+
+        static func bundled() throws -> Self {
+            func load(_ name: String, digest: String) throws -> Data {
+                guard let url = Bundle.module.url(forResource: name, withExtension: "psture") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return data
+            }
+            let network = try load("review", digest: "cad41e53bd67ee36e074eea9a48f3eb5294ca44ff8d24beaac8b322468ad176a")
+            let stride = try load("stride", digest: "9bdfd453939afc0e66c987a48825cb5a73ecaee034ed7e096c97544abc5088d3")
+            return try Self(network: CausalPosture(data: network), stride: StrideMotion(data: stride))
+        }
+    }
 
     static func bundledURL() throws -> URL {
         guard let url = Bundle.module.url(forResource: "ChairModel", withExtension: "bin") else {
@@ -22,7 +50,7 @@ public nonisolated struct ChairModel: Sendable {
         Task.detached(priority: .utility) { _ = cached }
     }
 
-    public let version: String
+    public private(set) var version: String
     let actionTree: ChairForest
     let gaitTree: ChairForest
     var networks: ChairNetworks

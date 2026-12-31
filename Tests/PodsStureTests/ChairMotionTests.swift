@@ -846,3 +846,69 @@ import Testing
         }
     }
 }
+
+extension ChairMotionTests {
+    @Test func initialVerticalOscillationDoesNotStartWalkingClock() throws {
+        var base = ChairMotionTracker(model: try ChairModel(contentsOf: ChairModel.bundledURL()))
+        var tracker = ChairMotionTracker()
+        var provisionalWalk = false
+        for i in 0..<150 {
+            let t = Double(i) / 50
+            let signal = steps(t, moving: true)
+            let n = Float(sin(t * 17) * 0.001)
+            let sample = ChairSample(acceleration: SIMD3(n, n, signal.acceleration.z), rotation: signal.rotation)
+            let point = frame(t, sample)
+            base.append(point)
+            tracker.append(point)
+            if base.activity == .walking { provisionalWalk = true }
+            #expect(tracker.decision == nil && tracker.state == nil)
+        }
+        #expect(provisionalWalk)
+        #expect(tracker.preview == .tentativeSitting && tracker.seconds(at: 3) == 0)
+    }
+
+    @Test func reviewDoesNotInventASeatAfterStopping() throws {
+        var tracker = ChairMotionTracker()
+        var events = [ChairActivity]()
+        var start: Double?
+        for i in 0...2000 {
+            let t = Double(i) / 50
+            let moving = t < 5 || (8..<10).contains(t) || (15..<20).contains(t)
+            tracker.append(frame(t, steps(t, moving: moving)))
+            if tracker.decision != nil {
+                events.append(tracker.activity)
+                if start == nil { start = t }
+            }
+        }
+        #expect(events == [.walking, .standing, .walking, .standing, .walking, .standing])
+        let first = try #require(start)
+        #expect(first >= 2.5 && first < 3)
+        #expect(tracker.seconds(at: 40) == Int(40 - first))
+    }
+
+    @Test func reviewKeepsShortWalkAfterSit() throws {
+        // 用独立的基础模型作对照。起步前的坐姿证据不能吞掉基础模型已确认的短走。
+        // 3 秒的慢步模拟波形本身可能没有得到确认，另测更快的步频和 5 秒连续步行。
+        let model = try ChairModel(contentsOf: ChairModel.bundledURL())
+        for (rate, duration) in [(1.83, 3.0), (2.20, 3.0), (1.83, 5.0)] {
+            var base = ChairMotionTracker(model: model)
+            var tracker = ChairMotionTracker()
+            var starts = [Double]()
+            var reference = [Double]()
+            for i in 0...1250 {
+                let t = Double(i) / 50
+                let moving = (10..<(10 + duration)).contains(t)
+                let signal = t < 9 ? gesture(t, sit: true) : steps(t * (rate / 1.83), moving: moving)
+                let value = frame(t, signal)
+                base.append(value)
+                tracker.append(value)
+                if t == 9 { #expect(tracker.state == .sitting && base.state == .sitting) }
+                if base.decision?.evidence == "motionWalk" { reference.append(t) }
+                if tracker.decision?.evidence == "motionWalk" { starts.append(t) }
+            }
+            if rate > 2 || duration > 3 { #expect(!reference.isEmpty) }
+            #expect(starts == reference)
+            if !reference.isEmpty { #expect(tracker.state == .standing) }
+        }
+    }
+}

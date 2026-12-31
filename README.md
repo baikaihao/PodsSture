@@ -8,7 +8,7 @@ Swift 6.2 · iOS 15.4+ · macOS 14.2+ · [BSD-2-Clause](LICENSE)
 
 [快速接入](#快速接入) · [状态与计时](#状态与计时) · [评测结果](#评测结果) · [录制与回放](#录制与回放) · [署名与分发](#署名与分发)
 
-PodsSture 是 PodsStats 用于实时识别和离线回放的 Swift 包。它只读取耳机的三轴去重力加速度和三轴角速度。约 2 MB 的模型随包分发，推断完全在本地完成，无需摄像头、定位或手机运动数据。
+PodsSture 是 PodsStats 用于实时识别和离线回放的 Swift 包。基础检测使用耳机的三轴去重力加速度和三轴角速度，约 50 Hz 的连续复核还使用耳机重力方向和接收时刻。约 2.46 MB 的模型随包分发，推断完全在本地完成，无需摄像头、定位或手机运动数据。
 
 **走路和站立分别显示，共用一段计时。** 例如，起身去书架找书，途中停下又继续走，直到坐回椅子上，连续站立时间才结束。
 
@@ -18,11 +18,11 @@ PodsSture 是 PodsStats 用于实时识别和离线回放的 Swift 包。它只�
 | 连续时长 | 站立 0 秒 | 站立 5 秒 | 站立 12 秒 | 站立 20 秒 | 坐姿 0 秒 |
 
 > [!IMPORTANT]
-> **为每路数据保留同一个跟踪器。** 刚戴上耳机时，如果人已经静止，头部信号可能不足以区分坐姿和站姿。此时会返回 `.unknown`。应用可以显示「识别中」，也可以让用户选定初始姿态。
+> **为每路数据保留同一个跟踪器。** 刚戴上耳机时，如果人已经静止，头部信号可能不足以区分坐姿和站姿。此时会返回 `.unknown`。读取 `preview` 可展示暂定坐姿或可能在走动。请将计时和提醒留给确认后的 `activity`。
 
 ## 快速接入
 
-在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.0`，将 `PodsSture` 产品加入应用 target。
+在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.1`，将 `PodsSture` 产品加入应用 target。
 
 ```text
 https://github.com/baikaihao/PodsSture.git
@@ -35,7 +35,7 @@ https://github.com/baikaihao/PodsSture.git
 
 ```swift
 // Package 的 dependencies
-.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.0")
+.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.1")
 
 // target 的 dependencies
 .product(name: "PodsSture", package: "PodsSture")
@@ -76,13 +76,17 @@ final class PostureSession {
             default: .unspecified
             }
 
+            let previousPreview = self.tracker.preview
             let previous = self.tracker.activity
             let activity = self.tracker.append(
                 timestamp: motion.timestamp,
+                received: ProcessInfo.processInfo.systemUptime,
                 userAcceleration: SIMD3(a.x, a.y, a.z),
                 rotationRate: SIMD3(r.x, r.y, r.z),
+                gravity: SIMD3(motion.gravity.x, motion.gravity.y, motion.gravity.z),
                 ear: ear
             )
+            if previousPreview != self.tracker.preview { print(self.tracker.preview as Any) }
             if activity != previous {
                 print(activity, self.tracker.seconds(at: motion.timestamp), "秒")
             }
@@ -110,6 +114,16 @@ final class PostureSession {
 | `ear` | `motion.sensorLocation` | `.left`、`.right`，未知时可省略 |
 
 按约 25 或 50 Hz 传入样本。内部重采样到 25 Hz，约每秒推断 5 次。每次 `append` 都返回当前活动，无需自行降采样。
+
+## 开场与持续复核
+
+从第一个有效样本开始，约 2.5 秒后得到第一窗。首包、系统调度以及界面刷新另需时间。只有信号合格且仍未定姿时才展示 `preview`。明确的步态证据给出 `.likelyWalking`，其余为 `.tentativeSitting`。当前没有建议时返回 nil。暂定值不产生站坐事件、不补写时长，也不触发提醒。
+
+全新检测时，约 50 Hz 的信号先等待首窗复核。只有基础检测和首窗相互支持，才允许用初始步态启动站立计时。若刚开始就站定，可能暂显坐姿。走动很短或信号不充分时，确认可能延后。已有姿势、手动选择以及明确的起坐动作无需等待首窗。
+
+连续检测约每半秒结合重力方向、振动、过去动作和时序网络复核一次。静止本身不确认初始坐姿。复核改变姿势时从确认帧开始计时，`motionReviewSeat` 和 `motionReviewStand` 不伪造起坐动作。手动选择优先，新的明确动作仍能改变姿势。每帧以跟踪器的 `activity` 为准，底层 `append` 返回的可选预测仅供评估基础动作网络。
+
+旧签名仍支持只输入六轴。完整复核需要约 50 Hz 的原始采样、有效的左右耳、重力向量及与采样同一时基的接收秒数。25 Hz 或缺少这些字段时仍可通过基础模型识别。自定义单一权重文件只运行该文件的基础算法。下文原有评测针对基础模型，不代表新版在新用户上的表现。
 
 ## 状态与计时
 
@@ -198,7 +212,7 @@ func resume(from previous: inout ChairMotionTracker) throws -> ChairMotionTracke
 
 ## 模型与数据
 
-训练使用了 XRFv2 Plus 和 Multi-Gait 的耳机数据。仓库包含推断代码和训练好的权重，不含个人运动记录、原始训练集或训练流水线。[模型来源说明](Sources/PodsSture/Resources/SOURCES.md)列出了数据出处、处理方法、权重标识和文件校验值。
+训练使用了 XRFv2 Plus、Multi-Gait 和 FlexiWear BodyNet 的耳机数据。仓库包含推断代码和训练好的权重，不含个人运动记录、原始训练集或训练流水线。[模型来源说明](Sources/PodsSture/Resources/SOURCES.md)列出了数据出处、处理方法、权重标识和文件校验值。
 
 [导出脚本](Tools/export.py)只将兼容的训练产物转换成模型文件。请仅使用可信的本地输入。评测自有权重时，可用 `try PostureTracker(weightsURL: url)` 加载。
 
@@ -215,7 +229,7 @@ let license = try PostureTracker.licenseText()
 let sources = try PostureTracker.modelSources()
 ```
 
-许可仅覆盖项目作者有权授权的代码和权重。第三方数据集保留各自的许可条件。XRFv2 Plus 第 4 版对训练参数再分发的单独授权尚未核实，详见[模型来源说明](Sources/PodsSture/Resources/SOURCES.md)。
+许可仅覆盖项目作者有权授权的代码和权重。第三方数据集保留各自的许可条件。XRFv2 Plus 第 4 版和 FlexiWear BodyNet 对训练参数再分发的单独授权尚未核实，详见[模型来源说明](Sources/PodsSture/Resources/SOURCES.md)。
 
 **Attribution.** Retain the full copyright notice, including the credit and project URL, the license conditions and the disclaimer. For binary distributions, include them in the documentation or other materials supplied with the product. See [LICENSE](LICENSE).
 

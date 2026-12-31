@@ -10,6 +10,8 @@ public nonisolated struct ChairPrediction: Sendable {
     public let valid: Bool
     let remaining: Int?
     let rideSeat: Bool
+    // 真正从坐姿出发时已通过专用起步检测，复核不能再用起步前的坐姿否定这一步。
+    let confirmedStart: Bool
 }
 
 /// 只读按传感器时钟排列的 25 Hz 六轴流。与离线回放共用相同的逐帧入口。
@@ -89,10 +91,13 @@ nonisolated struct ChairInference: Sendable {
                         walking: walking, valid: valid)
         let shortStep = gait.allowsShortStep && !state.riding && !rideDetected
             ? features.shortStep(gait: steps, action: action) : nil
+        let confirmedStart = state.activity == .sitting && (riding || !state.inferredSeat ||
+            shortStep?.varyingRotation == true)
         state.append(scores, energy: energy, walking: max(walking, recovery), allowsStart: allowsStart,
                      mark: mark, tick: tick, initial: time - (begin ?? time) < 36, valid: valid,
                      rideDetected: rideDetected, shortStep: shortStep)
         return ChairPrediction(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
-                        rideSeat: state.activity == .sitting && state.riding)
+                        rideSeat: state.activity == .sitting && state.riding,
+                        confirmedStart: confirmedStart && state.activity == .walking)
     }
 }

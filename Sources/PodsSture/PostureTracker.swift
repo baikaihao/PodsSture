@@ -55,15 +55,25 @@ public struct PostureTracker {
         }
     }
 
+    /// 暂定值仅用于展示，不进入 activity、连续时长和提醒。
+    public var preview: ChairPreview? { tracker.preview }
+
     /// 时间为单调递增的秒数。去重力加速度使用 g，角速度使用 rad/s。
     @discardableResult
     public mutating func append(timestamp: Double, userAcceleration: SIMD3<Double>,
                                 rotationRate: SIMD3<Double>, ear: Ear = .unspecified) -> Activity {
+        append(timestamp: timestamp, received: timestamp, userAcceleration: userAcceleration,
+               rotationRate: rotationRate, gravity: .zero, ear: ear)
+    }
+
+    /// 传入耳机重力方向及回调时钟可启用约 50 Hz 的首窗与连续复核。
+    @discardableResult
+    public mutating func append(timestamp: Double, received: Double, userAcceleration: SIMD3<Double>,
+                                rotationRate: SIMD3<Double>, gravity: SIMD3<Double>, ear: Ear) -> Activity {
         let sample = ChairSample(acceleration: SIMD3<Float>(userAcceleration),
                                  rotation: SIMD3<Float>(rotationRate))
-        // 重力、四元数等只用于原应用的诊断记录，不参与六轴推断。
-        let point = ChairMotionFrame(time: timestamp, received: timestamp, sample: sample,
-                                     gravity: .zero, quaternion: .zero, vertical: 0, degrees: .zero,
+        let point = ChairMotionFrame(time: timestamp, received: received, sample: sample,
+                                     gravity: SIMD3<Float>(gravity), quaternion: .zero, vertical: 0, degrees: .zero,
                                      ear: ear.rawValue)
         tracker.append(point)
         return activity

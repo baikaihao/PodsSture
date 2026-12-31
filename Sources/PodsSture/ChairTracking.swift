@@ -9,6 +9,11 @@ public nonisolated struct ChairMotionTracker {
     // 信号窗口在短断样时就要切断，站坐计时只看间隔，不按耳机身份分段。
     public static let resumeLimit: TimeInterval = 60
     private let loadModel: () -> ChairModel?
+    private var review = ChairReview()
+    private var models: ChairModel.ReviewModels?
+    // 基础动作与复核后公布的状态各自保存，避免将复核结论循环喂给网络。
+    private var rawActivity = ChairActivity.unknown
+    public var preview: ChairPreview? { !interrupted && state == nil ? review.preview : nil }
     private var inference: ChairInference?
     private var resampler = ChairSignalProcessor()
     private var lastFrame: Double?
@@ -24,7 +29,7 @@ public nonisolated struct ChairMotionTracker {
     public private(set) var decision: ChairDecisionTrace?
     public private(set) var gap = false
     public var state: ChairPosture? { activity.posture }
-    private var inferredSeat: Bool { !manual && (evidence == "motionSeated" || evidence == "motionRide") }
+    private var inferredSeat: Bool { !manual && (evidence == "motionReviewSeat" || evidence == "motionSeated" || evidence == "motionRide") }
 
     public var handoff: ChairHandoff? {
         guard interrupted, let lastFrame, state != nil || origin != nil else { return nil }
@@ -65,6 +70,11 @@ public nonisolated struct ChairMotionTracker {
     }
 
     public mutating func interrupt() {
+        review = ChairReview()
+        interruptSignal()
+    }
+
+    private mutating func interruptSignal() {
         // 短暂丢帧、换耳机和前后台交接只清除运动窗口，不能重新放宽初次站立的条件。
         if let first = inference?.begin, let lastFrame { origin = min(first, lastFrame) }
         inference = nil
@@ -106,7 +116,7 @@ public nonisolated struct ChairMotionTracker {
         return true
     }
 
-    /// 返回本帧实际完成的一次推断，供离线逐点计分。实时状态和时钟只在收到有效结果后更新。
+    /// 可选返回值用于逐点评估基础检测器。连续复核另有时钟，调用后请读取 activity 和 decision。
     @discardableResult
     public mutating func append(_ frame: ChairMotionFrame) -> ChairPrediction? {
         decision = nil
@@ -117,7 +127,10 @@ public nonisolated struct ChairMotionTracker {
         // 一分钟内可以续计站坐，同耳且间隔不超过一秒才延续步态。
         let continuousWalk = activity == .walking && (lastFrame.map { time - $0 <= 1 } ?? false) &&
             (ear == 0 || frame.ear == 0 || frame.ear == ear)
-        if frame.recordedGap || lastFrame.map({ time - $0 > Self.maximumFrameGap }) == true { interrupt() }
+        if frame.recordedGap || lastFrame.map({ time - $0 > Self.maximumFrameGap }) == true {
+            review.breakWindow(at: time, elapsed: time - (lastFrame ?? time))
+            interruptSignal()
+        }
         // 左右耳切换会改变运动基准，不能把两副坐标拼成一次动作。
         if frame.ear != 0 {
             if ear != 0, frame.ear != ear { interrupt() }
@@ -135,37 +148,72 @@ public nonisolated struct ChairMotionTracker {
                 return nil
             }
             version = model.version
+            models = model.review
+            rawActivity = activity
             inference = ChairInference(model: model, initial: continuousWalk ? .walking : ChairActivity(posture: state),
                                        remaining: remaining, begin: origin, inferredSeat: inferredSeat,
                                        riding: evidence == "motionRide")
         }
+        let checked = models.flatMap { review.append(frame, raw: state == nil ? .unknown : rawActivity, models: $0) }
         var output: ChairPrediction?
         let manualStanding = manual && state == .standing
         resampler.append(frame) { sample, sensor in
             if let next = inference?.append(sample, time: sensor, manualStanding: manualStanding) { output = next }
         }
-        guard let output, output.valid else { return output }
+        // 动作确认优先于同一帧到期的历史复核。基础模型不变时不得把已复核的姿势翻回去。
+        if let result = output, result.valid {
+            // 初次佩戴时，基础步态常比完整首窗先到。可疑的判走及其停步先不发布，
+            // 后续帧仍可确认持续步态。明确起坐、手动纠正、续计和缺少复核输入时走原路径。
+            let initialUpright = state == nil && result.activity.posture == .standing && result.mark == nil
+            if initialUpright && review.waitForStride {
+                rawActivity = result.activity
+            } else if result.activity != rawActivity || result.mark != nil || initialUpright {
+                publish(result, at: time)
+                rawActivity = result.activity
+                return output
+            } else if rawActivity == activity && evidence != "motionReviewStand" {
+                remaining = result.remaining
+            }
+        }
+        if !manual, let checked, checked != state {
+            activity = checked == .standing && rawActivity == .walking ? .walking : ChairActivity(posture: checked)
+            start = time
+            remaining = checked == .standing ? ChairStateMachine.longWalkHold : nil
+            let reason = checked == .standing ? "motionReviewStand" : "motionReviewSeat"
+            evidence = reason
+            decision = ChairDecisionTrace(sensor: time, activity: activity.rawValue, evidence: reason,
+                                          transition: nil, peak: nil, score: nil)
+        }
+        return output
+    }
+
+    private mutating func publish(_ output: ChairPrediction, at time: Double) {
         let next = output.activity
-        remaining = output.remaining
-        guard next != activity || output.mark != nil else { return output }
         let reason: String
         if let mark = output.mark {
             reason = mark.action == .sit ? "motionSit" : "motionRise"
         } else {
             switch next {
-            case .unknown: return output
+            case .unknown: return
             case .sitting:
                 if activity == .walking { reason = "motionReturn" }
                 else { reason = output.rideSeat ? "motionRide" : "motionSeated" }
             case .walking: reason = "motionWalk"
-            case .standing: reason = activity == .walking ? "motionStop" : "motionUpright"
+            case .standing: reason = rawActivity == .walking ? "motionStop" : "motionUpright"
             }
         }
+        // 对已拦下的误步，后面的停步不能单独变成一次起身。
+        let stoppedWhileSeated = rawActivity == .walking && next == .standing
+        let holdSeat = !manual && state == .sitting && next.posture == .standing &&
+            output.mark == nil && !output.confirmedStart && (stoppedWhileSeated || review.seatedAgainstMotion)
+        review.record(next, reason: reason, at: time, score: output.mark?.score)
+        if holdSeat { return }
+        remaining = output.remaining
         if next.posture != state {
             manual = false
             start = time
             evidence = reason
-        } else if inferredSeat, output.mark != nil {
+        } else if !manual, output.mark != nil || evidence == "motionReviewSeat" || evidence == "motionReviewStand" {
             // 同类动作只确认之前的推断，交接后也按已确认坐姿复核起步。
             evidence = reason
         }
@@ -173,7 +221,6 @@ public nonisolated struct ChairMotionTracker {
         decision = ChairDecisionTrace(sensor: time, activity: next.rawValue, evidence: reason,
                                       transition: output.mark?.action.rawValue, peak: output.mark?.peak,
                                       score: output.mark?.score)
-        return output
     }
 
     public func seconds(at time: Double) -> Int {

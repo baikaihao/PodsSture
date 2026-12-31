@@ -6,6 +6,57 @@ import Testing
 @testable import PodsSture
 
 struct ChairReviewTests {
+    @Test func strideRecoveryCannotCombineInterruptedEvidence() {
+        var evidence = ChairStrideEvidence()
+        func strong() -> Bool {
+            evidence.append(walking: true, gait: 0.98, movement: 0.92, rhythm: 0.81)
+        }
+        // 停步、振动否决、缺少任一模型支持或节律中断都必须重新计数。
+        for (walking, gait, movement, rhythm) in [(false, 1.0, 1.0, 1.0), (true, 0.90, 1.0, 1.0),
+                                                 (true, 1.0, 0.75, 1.0), (true, 1.0, 1.0, 0.55)] {
+            for _ in 0..<4 { #expect(!strong()) }
+            let accepted = evidence.append(walking: walking, gait: gait, movement: movement, rhythm: rhythm)
+            #expect(!accepted)
+        }
+        for _ in 0..<4 { #expect(!strong()) }
+        #expect(strong())
+        #expect(strong())
+    }
+
+    @Test func repeatedFootfallsCanReleaseARejectedStart() throws {
+        var tracker = ChairMotionTracker(model: try ChairModel.bundled())
+        try tracker.restore(.init(sensor: 100, start: 40, activity: 1, ear: 1, manual: false,
+                                  evidence: "motionSeated", origin: 20))
+        var held = false
+        var decisions = [String]()
+        // 纯合成信号。先静坐 7 秒，随后每步都有垂直冲击且左右交替摆动，最后停稳。
+        for i in 1...1250 {
+            let t = Double(i) / 50
+            let phase = (t - 7) * 2.25 * 2 * Double.pi
+            let noise = sin(t * 17) * 0.001
+            let moving = (7..<20).contains(t) ? 1.0 : 0.0
+            let a = SIMD3(0.105 * sin(phase / 2), 0.083 * sin(phase + 0.4),
+                          0.5 * (sin(phase) + 0.4 * cos(2 * phase)))
+            let w = SIMD3(0.67 * cos(phase), 0.52 * cos(phase / 2), 0.39 * sin(phase + 0.5))
+            let sample = ChairSample(acceleration: SIMD3<Float>(noise + moving * a),
+                                     rotation: SIMD3<Float>(noise + moving * w))
+            let point = ChairMotionFrame(time: 100 + t, received: 100.01 + t, sample: sample,
+                                         gravity: SIMD3(0, 0, -1), quaternion: .zero, vertical: 0, degrees: .zero, ear: 1)
+            if tracker.append(point)?.activity == .walking && tracker.state == .sitting { held = true }
+            if let decision = tracker.decision {
+                decisions.append(decision.evidence)
+                if decision.evidence == "motionWalk" {
+                    #expect(held && t > 7 && t < 13)
+                    #expect(tracker.seconds(at: point.time) == 0)
+                }
+            }
+            if i == 950 { #expect(tracker.activity == .walking) }
+        }
+        #expect(decisions == ["motionWalk", "motionStop"])
+        #expect(tracker.activity == .standing)
+        #expect(tracker.seconds(at: 125) >= 12)
+    }
+
     private func frame(_ i: Int, ear: UInt8 = 1, frozen: Bool = false, gap: Bool = false) -> ChairMotionFrame {
         let t = Double(i) / 50
         let n: Float = frozen ? 0 : Float(sin(t * 17) * 0.001)

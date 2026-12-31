@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/baikaihao/PodsSture/releases/tag/1.0.3"><img alt="Swift Package 1.0.3" src="https://img.shields.io/badge/SwiftPM-1.0.3-087F83?style=flat"></a>
+  <a href="https://github.com/baikaihao/PodsSture/releases/tag/1.0.4"><img alt="Swift Package 1.0.4" src="https://img.shields.io/badge/SwiftPM-1.0.4-087F83?style=flat"></a>
   <a href="Package.swift"><img alt="Swift 6.2" src="https://img.shields.io/badge/Swift-6.2-E45A32?style=flat"></a>
   <a href="LICENSE"><img alt="BSD-2-Clause" src="https://img.shields.io/badge/License-BSD--2--Clause-52678D?style=flat"></a>
 </p>
@@ -36,13 +36,13 @@ PodsSture 是 <a href="https://apps.apple.com/cn/app/podsstats/id6834255787"><im
 
 上表用假设的确认时刻演示计时规则。实际检测从动作被确认的那一帧开始计时。
 
-**1.0.3 更新**　从靠坐改为坐直时，跟踪器会结合动作前后的信号复核起立。撤销误判后，即使紧接着真的站起来，也能继续识别。[查看评测与限制](#评测)
+**1.0.4 更新**　修复起身走了一段路，状态却一直停在坐姿的问题。即使最初几步没被确认，跟踪器也会在持续步行时重新判断。[查看评测与限制](#评测)
 
 ## 快速接入
 
 ### 安装 Swift 包
 
-在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.3`，将 `PodsSture` 加到应用目标。
+在 Xcode 的 **Package Dependencies** 中添加以下地址，选择 `1.0.4`，将 `PodsSture` 加到应用目标。
 
 ```text
 https://github.com/baikaihao/PodsSture.git
@@ -55,7 +55,7 @@ https://github.com/baikaihao/PodsSture.git
 
 ```swift
 // Package 的 dependencies
-.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.3")
+.package(url: "https://github.com/baikaihao/PodsSture.git", from: "1.0.4")
 
 // target 的 dependencies
 .product(name: "PodsSture", package: "PodsSture")
@@ -172,13 +172,15 @@ final class PostureSession {
 
 **坐直**　从靠坐改为坐直也可能产生起立峰。步态证据弱时，[动作检测器](Sources/PodsSture/ChairActionDetector.swift)结合最近三次复核和当前姿态判断。若仍支持坐姿且起立证据不足，就撤销候选，同时恢复原有动作方向和冷却时间，让紧接着的真实起身仍可被识别。
 
+**持续步行**　起步时，上一段坐姿可能让跟踪器暂时忽略步态。若随后连续 5 次推断都支持有节律的步行，没有检测到乘车，且最近的六轴复核也支持持续步行，跟踪器会从确认时刻开始计时。这个补判只适用于自动判断的坐姿。
+
 **走后落座**　最后几步与坐下动作重叠时，检测器最多保留 3 秒的落座候选。步态和加速度减弱后才开始坐姿计时。明显走动、大幅转身或采样中断会取消候选。
 
 **乘车颠簸**　[步态检测器](Sources/PodsSture/ChairGaitDetector.swift)结合加速度、头部转动和步伐节律判断起步。持续观察至少 30 秒后，符合被动颠簸特征的自动站姿可能改判为坐姿。手动确认的站姿受保护。站在行驶的车内和下车后只走几步仍是容易出错的场景。
 
 ## 评测
 
-**1.0.3**　·　16 人　·　853 条 AirPods Pro 序列　·　25 Hz
+**1.0.4**　·　16 人　·　853 条 AirPods Pro 序列　·　25 Hz
 
 ### 起立和坐下
 
@@ -222,7 +224,7 @@ final class PostureSession {
 | 插值到 50 Hz | 94.68% | 579 / 590 | 27 / 32 |
 | 插值到 50 Hz，加抖动和掉帧 | 94.59% | 577 / 590 | 26 / 32 |
 
-- 50 Hz 两行用同一批 25 Hz 序列模拟。最后一行额外加入振幅 3 毫秒的时间抖动，每 251 帧丢弃 1 帧。三组都使用六轴基础模型和起坐复核，未启用依赖真实重力与接收时刻的开场判断和持续复核。
+- 50 Hz 两行用同一批 25 Hz 序列模拟。最后一行额外加入振幅 3 毫秒的时间抖动，每 251 帧丢弃 1 帧。三组都使用六轴基础模型和起坐复核，未启用依赖真实重力与接收时刻的开场判断和持续复核。1.0.4 的持续步行补判依赖这项复核，另用原生耳机实录与合成信号验证。
 - 每折留出 4 人，基础模型用 10 人训练、2 人验证，起坐复核模型用其余 12 人训练。开发时参考过留出结果，评测不属于独立盲测。随包权重使用全部 16 人重新训练。
 - 使用[原始评测标注](https://github.com/airslab2020/XRFV2)，未按推测的时间偏移修分。短走按水平净位移筛选，实际路程可能更长。走停走测试要求前后两段都符合短走条件。
 - 静止站立来自 5 人，每段去掉首尾各 1 秒，每 200 毫秒计一个点，未判定也计入分母。

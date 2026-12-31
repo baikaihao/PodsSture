@@ -12,6 +12,7 @@ public nonisolated struct ChairPrediction: Sendable {
     let rideSeat: Bool
     // 真正从坐姿出发时已通过专用起步检测，复核不能再用起步前的坐姿否定这一步。
     let confirmedStart: Bool
+    let sustainedStride: Bool
 }
 
 /// 只读按传感器时钟排列的 25 Hz 六轴流。与离线回放共用相同的逐帧入口。
@@ -20,6 +21,7 @@ nonisolated struct ChairInference: Sendable {
     private var networks: ChairNetworks
     private var features = ChairMotionFeatures()
     private var gait = ChairGaitDetector()
+    private var stride = ChairStrideEvidence()
     private var ride = ChairRideDetector()
     private var actions = ChairActionDetector()
     private var state: ChairStateMachine
@@ -99,8 +101,26 @@ nonisolated struct ChairInference: Sendable {
                      mark: mark, tick: tick, initial: time - (begin ?? time) < 36, valid: valid,
                      rideDetected: rideDetected, shortStep: shortStep,
                      needsMovementCheck: gait.needsMovementCheck)
+        // 只取步态树的原始分，不能让停步恢复分和节律互相佐证。
+        let sustained = stride.append(walking: state.activity == .walking && valid && !state.riding && waveform,
+                                      gait: walking, movement: scores.movement, rhythm: Double(rhythm.x))
         return ChairPrediction(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
-                        rideSeat: state.activity == .sitting && state.riding,
-                        confirmedStart: confirmedStart && state.activity == .walking)
+                               rideSeat: state.activity == .sitting && state.riding,
+                               confirmedStart: confirmedStart && state.activity == .walking, sustainedStride: sustained)
+    }
+}
+
+/// 基础模型每秒推断五次。只有连续的强步态才能重新检查被坐姿复核拦下的那次起步。
+nonisolated struct ChairStrideEvidence: Sendable {
+    private static let requiredTicks = 5
+    private var count = 0
+
+    mutating func append(walking: Bool, gait: Double, movement: Double, rhythm: Double) -> Bool {
+        guard walking, gait > 0.90, movement > 0.75, rhythm > 0.55 else {
+            count = 0
+            return false
+        }
+        count = min(Self.requiredTicks, count + 1)
+        return count == Self.requiredTicks
     }
 }

@@ -169,10 +169,13 @@ public nonisolated struct ChairMotionTracker {
             // 初次佩戴时，基础步态常比完整首窗先到。可疑的判走及其停步先不发布，
             // 后续帧仍可确认持续步态。明确起坐、手动纠正、续计和缺少复核输入时走原路径。
             let initialUpright = state == nil && result.activity.posture == .standing && result.mark == nil
+            // 同一次起步被否决后，基础状态可以一直是走路，不能只等下一次状态切换。
+            let recovered = holdingSeat && !manual && state == .sitting && rawActivity == .walking &&
+                result.sustainedStride && review.supportsStride(at: time)
             if initialUpright && review.waitForStride {
                 rawActivity = result.activity
-            } else if result.activity != rawActivity || result.mark != nil || initialUpright {
-                publish(result, at: time)
+            } else if result.activity != rawActivity || result.mark != nil || initialUpright || recovered {
+                publish(result, at: time, recovered: recovered)
                 rawActivity = result.activity
                 return output
             } else if rawActivity == activity && evidence != "motionReviewStand" {
@@ -192,7 +195,7 @@ public nonisolated struct ChairMotionTracker {
         return output
     }
 
-    private mutating func publish(_ output: ChairPrediction, at time: Double) {
+    private mutating func publish(_ output: ChairPrediction, at time: Double, recovered: Bool) {
         let next = output.activity
         let reason: String
         if let mark = output.mark {
@@ -209,10 +212,10 @@ public nonisolated struct ChairMotionTracker {
         }
         // 对已拦下的误步，后面的停步不能单独变成一次起身。
         let stoppedWhileSeated = rawActivity == .walking && next == .standing
-        holdingSeat = !manual && state == .sitting && next.posture == .standing &&
+        holdingSeat = !manual && !recovered && state == .sitting && next.posture == .standing &&
             output.mark == nil && !output.confirmedStart && (stoppedWhileSeated || review.seatedAgainstMotion)
         if holdingSeat { return }
-        review.record(next, reason: reason, at: time, score: output.mark?.score)
+        review.record(next, reason: reason, at: time, score: output.mark?.score, recovered: recovered)
         remaining = output.remaining
         if next.posture != state {
             manual = false

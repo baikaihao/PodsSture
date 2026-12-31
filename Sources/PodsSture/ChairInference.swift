@@ -77,13 +77,15 @@ nonisolated struct ChairInference: Sendable {
         let riding = state.activity == .sitting && state.riding
         let rotationChange = Double(steps[3])
         // 恢复分数也可能被连续车震抬高。复核只用原始步态树分数，避免用同一节律重复佐证。
-        let allowsStart = gait.allowsStart(energy: energy, rotationChange: rotationChange,
-                                           rhythm: Double(rhythm.x), walking: walking,
-                                           seated: state.activity == .sitting, valid: valid, riding: riding,
-                                           rotationSpan: riding ? features.rotationSpan(action) : 0)
+        let waveform = gait.allowsStart(energy: energy, rotationChange: rotationChange,
+                                        rhythm: Double(rhythm.x), walking: walking,
+                                        seated: state.activity == .sitting, valid: valid, riding: riding,
+                                        rotationSpan: riding ? features.rotationSpan(action) : 0)
+        let allowsStart = waveform && scores.movement >= gait.minimumMovement
         let mark = actions.append(scores, walking: walking, valid: valid, tick: tick, time: time,
                                   activity: state.activity, energy: energy,
-                                  turning: features.hasDominantSideRotation(action))
+                                  turning: features.hasDominantSideRotation(action), riding: riding,
+                                  tilted: features.hasSustainedTilt(action))
         // 明确起坐后重新观察，手动站立不能被被动颠簸推翻。
         if mark != nil { ride = ChairRideDetector() }
         let rideDetected = !manualStanding && mark == nil &&
@@ -95,7 +97,8 @@ nonisolated struct ChairInference: Sendable {
             shortStep?.varyingRotation == true)
         state.append(scores, energy: energy, walking: max(walking, recovery), allowsStart: allowsStart,
                      mark: mark, tick: tick, initial: time - (begin ?? time) < 36, valid: valid,
-                     rideDetected: rideDetected, shortStep: shortStep)
+                     rideDetected: rideDetected, shortStep: shortStep,
+                     needsMovementCheck: gait.needsMovementCheck)
         return ChairPrediction(activity: state.activity, mark: mark, valid: valid, remaining: state.remaining(after: tick),
                         rideSeat: state.activity == .sitting && state.riding,
                         confirmedStart: confirmedStart && state.activity == .walking)

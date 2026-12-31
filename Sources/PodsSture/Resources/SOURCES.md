@@ -20,9 +20,10 @@ Earbud signals and step annotations from a subset of recordings were used to tra
 
 ## Distributed models
 
-The temporal classifier uses XRFv2 Plus motion and pose-derived labels. The opening stride classifier combines XRFv2 Plus, Multi-Gait and FlexiWear BodyNet with simulated vibrations. Neither model was fitted to user recordings.
+The temporal classifier uses XRFv2 Plus motion and pose-derived labels. The opening stride classifier combines XRFv2 Plus, Multi-Gait and FlexiWear BodyNet with simulated vibrations. The transition network uses XRFv2 Plus AirPods signals with action targets aligned to shoulder and hip motion during training. It uses only six-axis earbud data at inference. None of these models was fitted to personal app recordings.
 
-- Version suffix for the complete bundle is `+review2-cad41e53+step1-9bdfd453`
+- Version suffix for the complete bundle is `+transition1-14bee4be+review2-cad41e53+step1-9bdfd453`
+- SHA-256 of `transition.psture` (six convolution layers in the format used by `Tools/export.py`'s `network` function) is `14bee4be741d1f0b5cc4ed9b310300d09443eb98c011a8deb93ff35ccf5453c7`
 - SHA-256 of `review.psture` (PSTBOOT2) is `cad41e53bd67ee36e074eea9a48f3eb5294ca44ff8d24beaac8b322468ad176a`
 - SHA-256 of `stride.psture` (PSTSTEP1) is `9bdfd453939afc0e66c987a48825cb5a73ecaee034ed7e096c97544abc5088d3`
 

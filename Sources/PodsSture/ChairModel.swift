@@ -9,6 +9,8 @@ public nonisolated struct ChairModel: Sendable {
     // 预热、实时检测和回放共用一次校验；每个跟踪器独立保存运动历史。
     private static let cached = Result {
         var model = try ChairModel(contentsOf: bundledURL())
+        let data = try ReviewModels.load("transition", digest: "14bee4be741d1f0b5cc4ed9b310300d09443eb98c011a8deb93ff35ccf5453c7")
+        try model.attachTransition(data)
         model.review = try ReviewModels.bundled()
         model.version += "+review2-cad41e53+step1-9bdfd453"
         return model
@@ -20,17 +22,18 @@ public nonisolated struct ChairModel: Sendable {
         let network: CausalPosture
         let stride: StrideMotion
 
-        static func bundled() throws -> Self {
-            func load(_ name: String, digest: String) throws -> Data {
-                guard let url = Bundle.module.url(forResource: name, withExtension: "psture") else {
-                    throw CocoaError(.fileNoSuchFile)
-                }
-                let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                return data
+        static func load(_ name: String, digest: String) throws -> Data {
+            guard let url = Bundle.module.url(forResource: name, withExtension: "psture") else {
+                throw CocoaError(.fileNoSuchFile)
             }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return data
+        }
+
+        static func bundled() throws -> Self {
             let network = try load("review", digest: "cad41e53bd67ee36e074eea9a48f3eb5294ca44ff8d24beaac8b322468ad176a")
             let stride = try load("stride", digest: "9bdfd453939afc0e66c987a48825cb5a73ecaee034ed7e096c97544abc5088d3")
             return try Self(network: CausalPosture(data: network), stride: StrideMotion(data: stride))
@@ -57,6 +60,17 @@ public nonisolated struct ChairModel: Sendable {
 
     public init(contentsOf url: URL) throws {
         try self.init(data: Data(contentsOf: url, options: .mappedIfSafe))
+    }
+
+    /// 单独验证时显式传入对应的起坐复核权重，避免把包内的全量训练结果混入留出组。
+    public init(contentsOf url: URL, transitionWeights: URL) throws {
+        try self.init(contentsOf: url)
+        try attachTransition(Data(contentsOf: transitionWeights, options: .mappedIfSafe))
+    }
+
+    private mutating func attachTransition(_ data: Data) throws {
+        networks.transition = try ChairTransitionNetwork(data: data)
+        version += "+transition1-" + SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
     init(data: Data) throws {

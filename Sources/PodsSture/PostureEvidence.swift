@@ -140,7 +140,9 @@ struct PostureEvidence: Sendable {
         let firstWindow = ev.current == .unset && score.likelihood > 0.55
             && (!frame.native || (!passive && (motion || (active && !turning))))
         let leavingRide = ev.ride > max(ev.sit, ev.gap60) && confirmed
-        let keep = lastStep > max(hard, lastDown)
+        // 坐着时只能用当前仍持续的步态提出站立建议。不能把同一次挪动留下的旧票
+        // 在后续静止窗口里反复当作新的步态，凑满复核时长。
+        let keep = lastStep > max(hard, lastDown) && (ev.current != .seated || lastStep == t)
         let upright = prior || now || firstWindow || leavingRide || keep
         guard let local = score.local, ev.current == .upright, !leavingRide else {
             return upright ? .upright : .seated

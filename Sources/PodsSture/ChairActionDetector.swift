@@ -51,6 +51,11 @@ nonisolated struct ChairActionDetector: Sendable {
             return value / Double(width)
         }
 
+        // 只对带姿态头的 support 调用。第 48 列是坐姿概率。
+        var seatedBeforeAction: Double {
+            (10...14).reduce(0.0) { $0 + history[$1][48] } / 5
+        }
+
         func maximum(_ column: Int, _ width: Int) -> Double {
             var value = 0.0
             for i in 0..<width { value = max(value, history[i][column]) }
@@ -132,6 +137,98 @@ nonisolated struct ChairActionDetector: Sendable {
         }
     }
 
+    /// 相邻的主峰有时落在不同帧。独立模型只为漏掉的峰提供复核，沿用主路径的方向和冷却限制。
+    private struct Confirmation: Sendable {
+        // 模型的两组输出分别为动作（0...6）和姿态（7...9）。
+        private enum Column: Int {
+            case sit = 1, rise, pick, lieDown, getUp
+            case seated = 7, upright
+        }
+
+        private var history = ChairWindow(18, filling: [Double](repeating: 0, count: 10))
+        private var energy = ChairWindow(15, filling: 0.0)
+        private var gait = ChairWindow(10, filling: 0.0)
+        private var count = 0
+
+        mutating func update(_ values: [Double]?, valid: Bool, acceleration: Double, walking: Double, riding: Bool) {
+            guard let values, !riding else {
+                count = 0
+                return
+            }
+            // 短暂冻结仍占用时间，但不能给动作投票。长冻结由 ChairInference 连同主模型一起重置。
+            history.append(valid ? values : [Double](repeating: 0, count: 10))
+            energy.append(valid ? acceleration : 0)
+            gait.append(valid ? walking : 0)
+            count = min(count + 1, 18)
+        }
+
+        private func mean(_ column: Column, age: Int = 0) -> Double {
+            let i = column.rawValue
+            return (history[age][i] + history[age + 1][i] + history[age + 2][i]) / 3
+        }
+
+        private func peak(_ column: Column) -> Double {
+            (0...8).reduce(0.0) { max($0, mean(column, age: $1)) }
+        }
+
+        func rejectsBend(_ primary: Peaks) -> Bool {
+            guard count >= 10, primary.maximum(8, 6) > 0.20 || primary.maximum(21, 6) > 0.20 else { return false }
+            let alreadyUp = (0..<8).allSatisfy { history[$0][Column.seated.rawValue] < 0.15 }
+            let bend = (0..<8).contains { history[$0][Column.pick.rawValue] > 0.70 }
+            let weakRise = (0..<8).allSatisfy { history[$0][Column.rise.rawValue] < 0.75 }
+            return alreadyUp && (bend || weakRise)
+        }
+
+        func hasLanding(_ primary: Peaks, _ motion: Peaks, _ support: Peaks) -> Bool {
+            guard count >= 12, primary.maximum(1, 6) > 0.80, motion.maximum(1, 6) > 0.80,
+                  support.maximum(1, 6) > 0.55 else { return false }
+            return (0..<3).allSatisfy {
+                history[$0][Column.sit.rawValue] > 0.80 && history[$0][Column.pick.rawValue] < 0.10
+            }
+        }
+
+        func match(_ activity: ChairActivity, scores: ChairScores, walking: Double, time: Double,
+                   primary: Peaks, motion: Peaks, support: Peaks, tilted: Bool) -> Mark? {
+            guard count >= 18, activity != .walking, scores.movement < 0.25,
+                  walking < (activity == .sitting ? 0.80 : 0.60),
+                  !primary.bed, !primary.lying, !primary.lyingShort else { return nil }
+            let rise = activity != .standing
+            let k = rise ? 2 : 1
+            let column: Column = rise ? .rise : .sit
+            let before: Column = rise ? .seated : .upright
+            let score = peak(column)
+            guard score > (rise ? 0.50 : 0.85), mean(rise ? .upright : .seated) > (rise ? 0.60 : 0.80),
+                  peak(.pick) < 0.18, peak(.lieDown) + peak(.getUp) < 0.20,
+                  (0..<15).contains(where: { energy[$0] > 0.10 }) else { return nil }
+
+            // 复核动作前 2.4 至 3.6 秒的姿态。转头后短暂抬高的直立分数不足以确认起立。
+            let prior = (mean(before, age: 12) + mean(before, age: 15)) / 2
+            let strength = primary.maximum(k, 8)
+            let agreement = (strength + motion.maximum(k, 8) + support.maximum(k, 8)) / 3
+            guard agreement > 0.25 else { return nil }
+            let current = (scores.primary[k] + scores.motion[k] + scores.support[k]) / 3
+            let fading = current < agreement - 0.12
+            if rise {
+                // 强峰交给原有路径。弱峰要求最近三帧整体支持直立，避免单帧尖峰占用起立方向。
+                guard prior > 0.15, scores.support[49] > 0.60, support.mean(49, 3) > 0.50, strength < 0.65,
+                      support.seatedBeforeAction > 0.30 || strength > 0.35,
+                      fading || agreement > 0.55 else { return nil }
+            } else {
+                guard prior > 0.50, peak(.lieDown) < 0.10 else { return nil }
+                // 走完立刻坐下时，三路的坐姿证据可能先于动作回落。仍要求脚步和冲击都在减弱。
+                let settling = (2...9).contains { gait[$0] > 0.70 } && primary.mean(1, 4) > 0.80 &&
+                    scores.support[48] > 0.95 && mean(.sit) > 0.95 && mean(.seated) > 0.95 &&
+                    energy[0] < 0.20 && energy[0] < energy[2] && scores.primary[1] < primary.maximum(1, 4)
+                guard settling || (fading && energy[0] < 0.18 && !tilted) else { return nil }
+            }
+            // 只回填诊断用的峰值时间，发布和计时一律使用实际确认时间。
+            let age = (0...8).first { mean(column, age: $0) == score } ?? 0
+            return Mark(action: rise ? .rise : .sit, peak: time - Double(age + 1) * 0.2, score: score)
+        }
+    }
+
+    private var confirmation = Confirmation()
+    private var landing: Peak?
     private var walkingTicks = 0
     private var primary = Peaks()
     private var motion = Peaks()
@@ -143,7 +240,9 @@ nonisolated struct ChairActionDetector: Sendable {
     private var waitingForRelease = false
 
     mutating func append(_ scores: ChairScores, walking: Double, valid: Bool, tick: Int, time: Double,
-                         activity: ChairActivity, energy: SIMD3<Double>, turning: Bool = false) -> Mark? {
+                         activity: ChairActivity, energy: SIMD3<Double>, turning: Bool = false,
+                         riding: Bool = false, tilted: Bool = false) -> Mark? {
+        confirmation.update(scores.transition, valid: valid, acceleration: energy.x, walking: walking, riding: riding)
         walkingTicks = valid && activity == .walking ? walkingTicks + 1 : 0
         if walkingTicks == 7 {
             // 已稳定行走约 1.4 秒。即使漏了上一次起立，也应允许下一次真正的坐下。
@@ -155,11 +254,16 @@ nonisolated struct ChairActionDetector: Sendable {
         let c = support.append(scores.support, tick: tick, time: time, valid: valid)
         pending.removeAll { tick - $0.tick > 6 }
         guard valid else {
+            landing = nil
             if turnReview != nil { waitingForRelease = true }
             turnReview = nil
             return nil
         }
 
+        if let point = landing, tick - point.tick > 15 || turning || activity == .sitting ||
+            scores.movement >= 0.70 || primary.bed {
+            landing = nil
+        }
         if let review = turnReview {
             // 大幅侧转后弯腰取物容易被误判为坐下。等 1.2 秒，确认仍支持坐姿且运动已减弱。
             guard tick - review.tick >= 6 else { return nil }
@@ -177,10 +281,28 @@ nonisolated struct ChairActionDetector: Sendable {
         if waitingForRelease, max(primary.mean(1, 3), motion.mean(1, 3), support.mean(1, 3)) < 0.35 {
             waitingForRelease = false
         }
+        // 步态树正好压住落座峰时，先暂存。后续仍须通过原来的停稳和取消检查。
+        if walkingTicks >= 5, !turning, !waitingForRelease, !primary.bed, scores.movement < 0.12,
+           walking < 0.5, landing == nil, confirmation.hasLanding(primary, motion, support) {
+            let m = Mark(action: .sit, peak: time, score: primary.maximum(1, 6))
+            landing = Peak(mark: m, conflict: false, tick: tick)
+        }
         let priorAgreed = agreed
         let priorCombined = combined
-        let mark = resolve(scores, primaryPeaks: a, motionPeaks: b, supportPeaks: c, walking: walking,
+        var mark = resolve(scores, primaryPeaks: a, motionPeaks: b, supportPeaks: c, walking: walking,
                            tick: tick, energy: energy)
+        // 站着弯腰再直起时不占用下一次起立。明确坐姿和行走时保留原有判断。
+        if mark?.action == .rise, activity == .standing || activity == .unknown, confirmation.rejectsBend(primary) {
+            agreed = priorAgreed
+            combined = priorCombined
+            return nil
+        }
+        if mark == nil, !turning, !waitingForRelease,
+           let candidate = confirmation.match(activity, scores: scores, walking: walking, time: time,
+                                               primary: primary, motion: motion, support: support, tilted: tilted) {
+            mark = combined.accept(Peak(mark: candidate, conflict: false, tick: tick))
+        }
+        if mark != nil || turning { landing = nil }
         guard turning, let mark, mark.action == .sit else { return mark }
         // 待复核时不占用动作方向或冷却间隔。若弯腰后站回去，下一次真坐下仍能触发。
         turnReview = (mark, tick, agreed.last == tick)
@@ -235,15 +357,29 @@ nonisolated struct ChairActionDetector: Sendable {
         if let accepted {
             confirmed = combined.accept(Peak(mark: accepted, conflict: false, tick: tick))
         }
-        for peak in c where peak.mark.score >= 0.34 && walking <= 0.62 {
+        for peak in c where peak.mark.score >= 0.34 {
             if peak.mark.action == .sit && (walkingThrough || waitingForRelease) { continue }
             let k = Int(peak.mark.action.rawValue)
             guard !peak.conflict, !primary.bed, k != 2 || !primary.lyingShort else { continue }
             let score = 0.52 * peak.mark.score + 0.28 * primary.mean(k, 3) + 0.20 * motion.mean(k, 3)
             if score >= 0.56 {
                 let mark = Mark(action: peak.mark.action, peak: peak.mark.peak, score: score)
-                pending.append(Peak(mark: mark, conflict: false, tick: tick))
+                let point = Peak(mark: mark, conflict: false, tick: tick)
+                if walking <= 0.62 {
+                    pending.append(point)
+                } else if k == 1, walkingTicks >= 5, scores.support[48] > 0.60, scores.movement < 0.25,
+                          primary.mean(1, 3) > 0.30, motion.mean(1, 3) > 0.60,
+                          primary.mean(8, 5) < 0.10, primary.mean(21, 5) < 0.05 {
+                    // 走到座位直接坐下时，步态树可能仍记着最后几步。只暂存多路支持且
+                    // 不像弯腰取物的落座峰，最多等三秒，不占用起坐方向和冷却时间。
+                    landing = point
+                }
             }
+        }
+        if let point = landing, tick > point.tick, walking < 0.45, energy.x < 0.075,
+           !waitingForRelease, confirmed == nil {
+            landing = nil
+            confirmed = combined.accept(Peak(mark: point.mark, conflict: false, tick: tick))
         }
         guard !pending.isEmpty, walking <= 0.50 else { return confirmed }
         var waiting = [Peak]()

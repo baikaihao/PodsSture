@@ -116,6 +116,11 @@ nonisolated struct ChairMotionFeatures: Sendable {
         return side > .pi / 2 && side > 2 * pitch
     }
 
+    /// 最近四秒第一轴的角速度均值积分，抑制长时间俯身取物。它只近似头部俯仰变化。
+    func hasSustainedTilt(_ action: [Float]) -> Bool {
+        count == 100 && abs(action[3] * 4) > .pi / 3
+    }
+
     /// 局部三轴积分的合成极差。往复颠簸会部分抵消，不等同于绝对朝向。
     func rotationSpan(_ action: [Float]) -> Double {
         guard count == 100 else { return 0 }

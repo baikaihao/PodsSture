@@ -125,9 +125,14 @@ nonisolated struct ChairScores: Sendable {
     let primary: [Double]
     let motion: [Double]
     let support: [Double]
+    var transition: [Double]?
+
+    // 两个动作网络的行走分数。与步态树分开保留，避免拿树自身或恢复分数作佐证。
+    var movement: Double { (support[52] + support[46] + motion[46]) / 3 }
 }
 
 nonisolated struct ChairNetworks: Sendable {
+    var transition: ChairTransitionNetwork?
     private var cnn: [ChairConvolution]
     private var rawA: ChairRawBranch
     private var rawB: ChairRawBranch
@@ -226,7 +231,8 @@ nonisolated struct ChairNetworks: Sendable {
             for j in 0..<5 { ripple += abs(flat[8 * j + i] - mean[i]) }
             detail.append(ripple / 5)
         }
-        return ChairScores(primary: base, motion: motion.predict(detail), support: support.predict(detail))
+        return ChairScores(primary: base, motion: motion.predict(detail), support: support.predict(detail),
+                           transition: transition?.predict(samples))
     }
 
     private static func describe(_ history: ChairWindow<SIMD8<Float>>, shape: Bool) -> [Float] {
@@ -246,5 +252,34 @@ nonisolated struct ChairNetworks: Sendable {
             for i in 0..<8 { output.append(v[i]) }
         }
         return output
+    }
+}
+
+/// 用独立的六轴时间窗复核起坐。训练时按身体升降时刻对齐，运行时只读取当前和过去的耳机帧。
+nonisolated struct ChairTransitionNetwork: Sendable {
+    private var start: ChairConvolution
+    private var layers: [ChairConvolution]
+    private let head: ChairConvolution
+
+    init(data: Data) throws {
+        var reader = ChairModelReader(data: data, offset: 0)
+        start = try ChairConvolution(&reader, 8, 32, 10)
+        layers = try [1, 2, 3, 1].map { try ChairConvolution(&reader, 32, 32, 5, dilation: $0) }
+        head = try ChairConvolution(&reader, 32, 10)
+        guard reader.offset == data.count else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
+    mutating func predict(_ samples: [SIMD8<Float>]) -> [Double] {
+        let scale = SIMD8<Float>(20, 20, 20, 2.5, 2.5, 2.5, 12, 1.6)
+        for sample in samples {
+            start.push((0..<8).map { asinhf(sample[$0] * scale[$0]) })
+        }
+        var x = start.output()
+        for i in layers.indices {
+            // 这里先激活再加残差，与主网络的顺序不同。
+            let y = layers[i].step(x)
+            for j in x.indices { x[j] += y[j] }
+        }
+        return ChairNetworks.probabilities(head.project(x, linear: true), [7, 3])
     }
 }

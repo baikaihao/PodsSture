@@ -13,6 +13,8 @@ public nonisolated struct ChairMotionTracker {
     private var models: ChairModel.ReviewModels?
     // 基础动作与复核后公布的状态各自保存，避免将复核结论循环喂给网络。
     private var rawActivity = ChairActivity.unknown
+    // 被否决的步行及其停步只参与基础状态去重。复核仍可用之后的持续步态解除坐姿。
+    private var holdingSeat = false
     public var preview: ChairPreview? { !interrupted && state == nil ? review.preview : nil }
     private var inference: ChairInference?
     private var resampler = ChairSignalProcessor()
@@ -149,12 +151,14 @@ public nonisolated struct ChairMotionTracker {
             }
             version = model.version
             models = model.review
+            holdingSeat = false
             rawActivity = activity
             inference = ChairInference(model: model, initial: continuousWalk ? .walking : ChairActivity(posture: state),
                                        remaining: remaining, begin: origin, inferredSeat: inferredSeat,
                                        riding: evidence == "motionRide")
         }
-        let checked = models.flatMap { review.append(frame, raw: state == nil ? .unknown : rawActivity, models: $0) }
+        let reviewActivity: ChairActivity = state == nil ? .unknown : (holdingSeat ? .sitting : rawActivity)
+        let checked = models.flatMap { review.append(frame, raw: reviewActivity, models: $0) }
         var output: ChairPrediction?
         let manualStanding = manual && state == .standing
         resampler.append(frame) { sample, sensor in
@@ -176,6 +180,7 @@ public nonisolated struct ChairMotionTracker {
             }
         }
         if !manual, let checked, checked != state {
+            holdingSeat = false
             activity = checked == .standing && rawActivity == .walking ? .walking : ChairActivity(posture: checked)
             start = time
             remaining = checked == .standing ? ChairStateMachine.longWalkHold : nil
@@ -204,10 +209,10 @@ public nonisolated struct ChairMotionTracker {
         }
         // 对已拦下的误步，后面的停步不能单独变成一次起身。
         let stoppedWhileSeated = rawActivity == .walking && next == .standing
-        let holdSeat = !manual && state == .sitting && next.posture == .standing &&
+        holdingSeat = !manual && state == .sitting && next.posture == .standing &&
             output.mark == nil && !output.confirmedStart && (stoppedWhileSeated || review.seatedAgainstMotion)
+        if holdingSeat { return }
         review.record(next, reason: reason, at: time, score: output.mark?.score)
-        if holdSeat { return }
         remaining = output.remaining
         if next.posture != state {
             manual = false

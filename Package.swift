@@ -12,6 +12,7 @@ let package = Package(
                 .copy("Resources/ChairModel.bin"),
                 .copy("Resources/review.psture"),
                 .copy("Resources/stride.psture"),
+                .copy("Resources/transition.psture"),
                 .copy("Resources/LICENSE.txt"),
                 .copy("Resources/SOURCES.md")
             ]

@@ -24,6 +24,9 @@ nonisolated struct ChairGaitDetector: Sendable {
     private var recent = ChairWindow(seatedTicks, filling: SIMD4<Double>.zero)
     private var count = 0
     private(set) var allowsShortStep = false
+    // 波形只提出起步所需的动作证据，交给推断入口对照网络得分。
+    private(set) var minimumMovement = 0.0
+    private(set) var needsMovementCheck = false
 
     /// 5 Hz 下最近 7 次是待确认的起步，之前最多 43 次只用于判断环境，避免把起步本身当作颠簸。
     /// 角速度变化量与角速度同为 rad/s。相对变化大且伴随加速度时，检查振动是否早在迈步前就存在。
@@ -53,7 +56,7 @@ nonisolated struct ChairGaitDetector: Sendable {
             }
         }
 
-        // 断样或手动纠正会清空窗口。历史不足时，只在振动已占多数且步态依据较弱时复核。
+        // 断样或手动纠正会清空窗口。历史不足时，按现有振动占比与近窗抖动分别检查。
         let total = prior + current
         let early = seated && total >= Self.seatedTicks && total * 2 > count
         // 已明确坐姿时，约 1.6 秒颠簸就值得复核。其他姿态要求约 7 秒，避免拦截停步后的重启。
@@ -62,17 +65,22 @@ nonisolated struct ChairGaitDetector: Sendable {
         // 只看原始步态分，不能用上一次行走留下的恢复分数缩短等待。
         allowsShortStep = valid && !riding && prior < 8 && current < 4 && energy.y > 0.30 &&
             rotationChange < 0.32 * energy.y && walking > (seated ? 0.40 : 0.15)
-        guard sustained || early || riding else { return true }
+        needsMovementCheck = false
+        minimumMovement = 0
+        // 刚恢复采样时，起步窗口尚未填满。快速转头可单独抬高
+        // 步态树分数，此时先看动作网络，避免将坐姿交接后的转头当作第一步。
+        if seated, !riding, count < Self.seatedTicks, energy.y > 2 { minimumMovement = 0.25 }
+        guard sustained || early || riding || (seated && (current >= 4 || total >= 10)) else { return true }
 
         var mean = SIMD4<Double>.zero
         for i in 0..<Self.seatedTicks { mean += recent[i] }
         mean /= Double(Self.seatedTicks)
         let (acceleration, rotation, periodicity, gait) = (mean.x, mean.y, mean.z, mean.w)
+        let change = recentChange / Double(Self.seatedTicks)
         if riding {
             // 重连时不拼接旧波形。新窗口平稳就按普通起步处理，持续颠簸时要求额外的头部运动证据。
             if total <= 2 || (!sustained && !early && count >= Self.contextTicks && gait > 0.50) { return true }
             // 同样的角速度幅度，主动转动的帧间变化通常小于被动冲击。短走不必先形成稳定周期。
-            let change = recentChange / Double(Self.seatedTicks)
             let smooth = rotation > 0.35 && acceleration < 0.30 * rotation &&
                 change < 0.25 * rotation && (gait > 0.50 || rotation > 0.90)
             let strides = periodicity > 0.60 && rotation > 0.35 && gait > 0.80
@@ -81,6 +89,15 @@ nonisolated struct ChairGaitDetector: Sendable {
         }
         // 已经站立或尚未判定时，只有持续颠簸且头部转动很小才推迟起步，保留走停走的快速路径。
         if !seated { return rotation > 0.35 }
+        // 近窗持续急促抖动但转动量小、节律弱时，不能只凭高分起步。
+        // 累计约两秒振动后再要求动作网络连续支持。主动转身起步时角速度可能很大，
+        // 但帧间变化相对平滑。已识别乘车则沿用上方的离车条件。
+        let shaking = change > 0.30 * rotation
+        needsMovementCheck = total >= 10 && shaking
+        // 采样初期还没有足够背景。若已有观测中抖动占多数，节律和动作支持至少要有一项可信。
+        if current >= 4, total * 2 > count, shaking, periodicity < 0.45 { minimumMovement = 0.35 }
+        if current >= 4, rotation < 0.30, change > 0.60 * rotation, periodicity < 0.50 { return false }
+        guard sustained || early else { return true }
         // 手动改坐后还没有足够背景时，单靠线性振动与高步态分不能推翻坐姿。
         if !sustained {
             // 头部转动较小时，再看节律，保留步幅小且稳定的真实起步。

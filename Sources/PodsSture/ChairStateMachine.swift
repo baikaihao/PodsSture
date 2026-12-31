@@ -40,6 +40,7 @@ nonisolated struct ChairStateMachine: Sendable {
     private var seatEvidence = ChairWindow(50, filling: SIMD2<Int32>.zero)
     private var seatVotes = SIMD2<Int32>.zero
     private var run = 0
+    private var lastMovement = -2
     private var lastSeatedStep = -2
     private var done = 0
     private var pending = 0
@@ -146,7 +147,8 @@ nonisolated struct ChairStateMachine: Sendable {
 
     mutating func append(_ scores: ChairScores, energy: SIMD3<Double>, walking: Double, allowsStart: Bool,
                          mark: ChairActionDetector.Mark?, tick: Int, initial: Bool, valid: Bool,
-                         rideDetected: Bool = false, shortStep: ChairMotionFeatures.ShortStep? = nil) {
+                         rideDetected: Bool = false, shortStep: ChairMotionFeatures.ShortStep? = nil,
+                         needsMovementCheck: Bool = false) {
         let posture = postureEvidence(scores, energy, initial: initial, valid: valid)
         if let mark {
             riding = false
@@ -175,7 +177,7 @@ nonisolated struct ChairStateMachine: Sendable {
         let a = energy.x
         let change = energy.z
         let now = scores.support[49]
-        let moving = (scores.support[52] + scores.support[46] + scores.motion[46]) / 3
+        let moving = scores.movement
         let probability = max(walking, moving)
         let reliable = a >= 0.060 && change >= 0.020
         let strongStep = a > 0.085 && change > 0.026
@@ -229,7 +231,12 @@ nonisolated struct ChairStateMachine: Sendable {
                 required = quick ? 1 : 2
             }
             // 复核只作用于起步。明确起立和已在进行的步行沿用原判断，拦下的时长不累计为长走。
-            if !allowsStart { run = min(run, required - 1) }
+            // 连续颠动和挪身可能让步态树长时间高分。坐姿起步须有连续两次动作网络支持。
+            // 运动支持和振动否决分开计。无效帧或动作中断会断票，当次振动否决始终优先。
+            let supported = activity == .sitting && run > 0 && moving >= 0.60
+            let consecutive = supported && lastMovement == tick - 1
+            if supported { lastMovement = tick }
+            if !allowsStart || (needsMovementCheck && !riding && !consecutive) { run = min(run, required - 1) }
             if tick >= 4, tick - lastChange >= 4, run >= required {
                 previous = inferredSeat ? .unknown : activity
                 inferredSeat = false
